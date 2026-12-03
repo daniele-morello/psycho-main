@@ -11,8 +11,8 @@ Versione in vigore nel codice: **2026-12-03** (solo modulo «Chiedo informazioni
 - [ ] Sede, telefono, Ordine e numero di iscrizione all'Albo: oggi sono dati di
       esempio («Via dei Colli 18, Padova», «+39 340 123 4567», «n. 4521»).
 - [ ] Partita IVA e, se c'è, PEC.
-- [ ] Ritratto in «Chi sono»: è una foto di repertorio, da sostituire con la foto
-      della dottoressa (`public/images/ritratto.jpg`).
+- [x] Ritratto in «Chi sono»: sostituito il 3/12/2026 con la foto della
+      dottoressa (`public/images/ritratto.jpg`, 900×1200, senza metadati).
 
 ## Scelte da far confermare (consulente privacy o Ordine)
 

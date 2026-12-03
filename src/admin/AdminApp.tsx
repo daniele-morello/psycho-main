@@ -11,10 +11,33 @@ import Bookings from "@/admin/Bookings";
 import { bookingTodo, supabaseApi, type RequestsApi } from "@/admin/api";
 
 const IDLE_LIMIT_MS = 20 * 60 * 1000;
+const MIN_PASSWORD = 12;
+
+// Indirizzo a cui riporta il link dell'email di recupero password.
+const recoveryRedirect = () => `${window.location.origin}${import.meta.env.BASE_URL}admin.html`;
+
+// Il link di recupero riporta qui con i dati della sessione nell'hash
+// (#access_token=...&refresh_token=...&type=recovery) oppure con un errore.
+function readRecoveryHash(): { access: string; refresh: string } | { error: true } | null {
+  const hash = window.location.hash.slice(1);
+  if (!hash) return null;
+  const params = new URLSearchParams(hash);
+  const access = params.get("access_token");
+  const refresh = params.get("refresh_token");
+  if (params.get("type") === "recovery" && access && refresh) return { access, refresh };
+  if (params.get("error") || params.get("error_code")) return { error: true };
+  return null;
+}
+
+// Letto una sola volta all'apertura della pagina; poi il token viene tolto
+// subito dalla barra degli indirizzi (e dalla cronologia).
+const initialRecovery = readRecoveryHash();
+if (initialRecovery) window.history.replaceState(null, "", window.location.pathname + window.location.search);
 
 type Stage =
   | { kind: "loading" }
   | { kind: "signedOut"; notice?: string }
+  | { kind: "forgot" }
   | { kind: "enroll"; factorId: string; qr: string; secret: string }
   | { kind: "challenge"; factorId: string }
   | { kind: "ready" };
@@ -38,10 +61,12 @@ export function AdminApp({ client }: { client: SupabaseClient }) {
   const [stage, setStage] = useState<Stage>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [recovering, setRecovering] = useState(false);
   const api = useMemo(() => supabaseApi(client), [client]);
 
   const signOut = useCallback(
     async (notice?: string) => {
+      setRecovering(false);
       await client.auth.signOut().catch(() => undefined);
       setStage({ kind: "signedOut", notice });
     },
@@ -87,13 +112,70 @@ export function AdminApp({ client }: { client: SupabaseClient }) {
     });
   }, [client, signOut]);
 
+  // Arrivo dal link dell'email di recupero: si apre la sessione, si toglie il
+  // token dalla barra degli indirizzi e, dopo il secondo fattore, si chiede la
+  // nuova password.
   useEffect(() => {
-    void resolve();
-  }, [resolve]);
+    const run = async () => {
+      const recovery = initialRecovery;
+      if (recovery && "error" in recovery) {
+        return setStage({ kind: "signedOut", notice: "Il link non è valido o è scaduto. Chiedine uno nuovo." });
+      }
+      if (recovery) {
+        const { error: sessionError } = await client.auth.setSession({
+          access_token: recovery.access,
+          refresh_token: recovery.refresh,
+        });
+        if (sessionError) {
+          return setStage({ kind: "signedOut", notice: "Il link non è valido o è scaduto. Chiedine uno nuovo." });
+        }
+        setRecovering(true);
+      }
+      await resolve();
+    };
+    void run();
+  }, [client, resolve]);
+
+  const handleForgot = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const email = String(new FormData(e.currentTarget).get("email") || "").trim();
+    setBusy(true);
+    setError("");
+    await client.auth.resetPasswordForEmail(email, { redirectTo: recoveryRedirect() }).catch(() => undefined);
+    setBusy(false);
+    // Stesso messaggio in ogni caso: non dice se l'indirizzo è registrato.
+    setStage({
+      kind: "signedOut",
+      notice:
+        "Se l'indirizzo è quello dell'area riservata, riceverai un'email con un link per scegliere una nuova password. Il link vale per poco tempo: aprilo da questo computer.",
+    });
+  };
+
+  const handleNewPassword = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    const password = String(form.get("password") || "");
+    const repeat = String(form.get("repeat") || "");
+    if (password.length < MIN_PASSWORD) return setError(`La password deve avere almeno ${MIN_PASSWORD} caratteri.`);
+    if (password !== repeat) return setError("Le due password non coincidono.");
+    setBusy(true);
+    setError("");
+    const { error: updateError } = await client.auth.updateUser({ password });
+    setBusy(false);
+    if (updateError) {
+      setError(
+        /weak|pwned|leaked/i.test(updateError.message)
+          ? "Questa password è troppo debole o è comparsa in elenchi di password rubate. Scegline un'altra."
+          : "Non è stato possibile cambiare la password. Riprova.",
+      );
+      return;
+    }
+    setRecovering(false);
+  };
 
   // Uscita automatica dopo 20 minuti senza attività.
   useEffect(() => {
-    if (stage.kind === "signedOut" || stage.kind === "loading") return;
+    if (stage.kind === "signedOut" || stage.kind === "loading" || stage.kind === "forgot") return;
     let timer = window.setTimeout(() => void signOut("Sessione chiusa per inattività."), IDLE_LIMIT_MS);
     const reset = () => {
       window.clearTimeout(timer);
@@ -172,6 +254,82 @@ export function AdminApp({ client }: { client: SupabaseClient }) {
           <button type="submit" disabled={busy} className={buttonClass}>
             {busy && <Loader2 className="w-4 h-4 animate-spin" />}
             Accedi
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setError("");
+              setStage({ kind: "forgot" });
+            }}
+            className="w-full text-sm text-stone-500 hover:text-stone-700"
+          >
+            Password dimenticata?
+          </button>
+        </form>
+      </Card>
+    );
+  }
+
+  if (stage.kind === "forgot") {
+    return (
+      <Card key="forgot">
+        <LockKeyhole className="w-8 h-8 text-sage-600 mb-4" strokeWidth={1.5} />
+        <h1 className="text-xl font-medium mb-1">Password dimenticata</h1>
+        <p className="text-sm text-stone-500 mb-6">
+          Scrivi l'email con cui accedi all'area riservata: riceverai un link per scegliere una nuova password. Dopo
+          il link ti verrà chiesto anche il codice dell'app sul telefono.
+        </p>
+        <form key="forgot" onSubmit={handleForgot} className="space-y-4">
+          <input name="email" type="email" required autoComplete="username" placeholder="Email" className={inputClass} />
+          <button type="submit" disabled={busy} className={buttonClass}>
+            {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+            Invia il link
+          </button>
+          <button
+            type="button"
+            onClick={() => setStage({ kind: "signedOut" })}
+            className="w-full text-sm text-stone-500 hover:text-stone-700"
+          >
+            Torna all'accesso
+          </button>
+        </form>
+      </Card>
+    );
+  }
+
+  // La nuova password si sceglie solo dopo il codice dell'app (secondo fattore).
+  if (recovering && stage.kind === "ready") {
+    return (
+      <Card key="new-password">
+        <LockKeyhole className="w-8 h-8 text-sage-600 mb-4" strokeWidth={1.5} />
+        <h1 className="text-xl font-medium mb-1">Scegli una nuova password</h1>
+        <p className="text-sm text-stone-500 mb-6">
+          Almeno {MIN_PASSWORD} caratteri. Usa una password che non usi altrove, meglio se salvata in un gestore di
+          password.
+        </p>
+        <form key="new-password" onSubmit={handleNewPassword} className="space-y-4">
+          <input
+            name="password"
+            type="password"
+            required
+            minLength={MIN_PASSWORD}
+            autoComplete="new-password"
+            placeholder="Nuova password"
+            className={inputClass}
+          />
+          <input
+            name="repeat"
+            type="password"
+            required
+            minLength={MIN_PASSWORD}
+            autoComplete="new-password"
+            placeholder="Ripeti la nuova password"
+            className={inputClass}
+          />
+          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+          <button type="submit" disabled={busy} className={buttonClass}>
+            {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+            Salva la nuova password
           </button>
         </form>
       </Card>

@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import type { Booking, CalendarData, RequestsApi } from "@/admin/api";
 import { computeSlots, zonedToUtc } from "../../supabase/functions/_shared/slots";
 import { closedHoliday } from "../../supabase/functions/_shared/holidays";
+import { emailError, personNameError, phoneError } from "@/lib/validation";
 
 // Calendario per fissare (o spostare) le sedute successive.
 //
@@ -101,24 +102,31 @@ export default function Scheduler({
   onClose,
 }: {
   api: RequestsApi;
-  booking: Booking; // una prenotazione del paziente
+  booking?: Booking; // una prenotazione del paziente; assente = nuovo appuntamento
   moving?: Booking; // se presente: si sposta questa seduta proposta
-  suggestFrom: string; // ISO: si propone la stessa ora una settimana dopo
+  suggestFrom?: string; // ISO: si propone la stessa ora una settimana dopo
   onDone: (message: string) => void;
   onClose: () => void;
 }) {
+  // Senza prenotazione di partenza si crea il primo appuntamento di un paziente.
+  const creating = !booking && !moving;
   const initial = useMemo(() => {
-    const base = moving ? Date.parse(moving.starts_at) : Date.parse(suggestFrom) + 7 * DAY;
-    const r = rome(base);
-    return { day: { y: r.y, m: r.m, d: r.d }, time: hhmm(r.minutes) };
+    if (moving || suggestFrom) {
+      const r = rome(moving ? Date.parse(moving.starts_at) : Date.parse(suggestFrom!) + 7 * DAY);
+      return { day: { y: r.y, m: r.m, d: r.d }, time: hhmm(r.minutes) };
+    }
+    const r = rome(Date.now() + DAY);
+    return { day: { y: r.y, m: r.m, d: r.d }, time: "09:00" };
   }, [moving, suggestFrom]);
+  const [patient, setPatient] = useState({ name: "", surname: "", email: "", phone: "" });
+  const [free, setFree] = useState(false);
 
   const [week, setWeek] = useState<YMD>(() => mondayOf(initial.day));
   const [weekData, setWeekData] = useState<CalendarData | null>(null);
   const [weekError, setWeekError] = useState("");
   const [date, setDate] = useState(ymdText(initial.day));
   const [time, setTime] = useState(initial.time);
-  const [mode, setMode] = useState<Booking["mode"]>(moving?.mode ?? booking.mode);
+  const [mode, setMode] = useState<Booking["mode"]>(moving?.mode ?? booking?.mode ?? "in_presenza");
   const [cadence, setCadence] = useState<Cadence>(0);
   const [count, setCount] = useState(6);
   const [seriesData, setSeriesData] = useState<CalendarData | null>(null);
@@ -184,11 +192,37 @@ export default function Scheduler({
 
   const chosen = occurrences.filter((o) => !o.blocking && !excluded.has(o.start));
 
+  const patientErrors = creating
+    ? [
+        personNameError(patient.name, "nome"),
+        personNameError(patient.surname, "cognome"),
+        emailError(patient.email),
+        phoneError(patient.phone),
+      ].filter(Boolean)
+    : [];
+  const [showPatientErrors, setShowPatientErrors] = useState(false);
+
   const save = async () => {
+    if (patientErrors.length) {
+      setShowPatientErrors(true);
+      return;
+    }
     setSaving(true);
     setError("");
     const iso = chosen.map((o) => new Date(o.start).toISOString());
-    const result = moving ? await api.move(moving.id, iso[0]) : await api.schedule(booking.id, mode, iso);
+    const result = creating
+      ? await api.createBooking({
+          name: patient.name.trim(),
+          surname: patient.surname.trim(),
+          email: patient.email.trim(),
+          phone: patient.phone.trim(),
+          mode,
+          free: mode === "online" && free,
+          start: iso[0],
+        })
+      : moving
+        ? await api.move(moving.id, iso[0])
+        : await api.schedule(booking!.id, mode, iso);
     setSaving(false);
     if (result.code) {
       setError(
@@ -198,7 +232,19 @@ export default function Scheduler({
             ? "La prenotazione è cambiata nel frattempo: chiudi e riapri."
             : result.code === "too_late_to_pay"
               ? "Con il nuovo orario non resta tempo per il pagamento: scegli un giorno più avanti oppure conferma la seduta come gratuita."
-              : "Non è stato possibile salvare. Riprova.",
+              : result.code === "payment_not_configured"
+                ? "Per le sedute online a pagamento servono prezzo e coordinate nel tab «Pagamento e disdetta». In alternativa segna la seduta come gratuita."
+                : result.code === "invalid"
+                  ? "Controlla i dati del paziente."
+                  : "Non è stato possibile salvare. Riprova.",
+      );
+      return;
+    }
+    if (creating) {
+      onDone(
+        mode === "online" && !free
+          ? "Appuntamento creato: è in «In attesa di bonifico». Invia le coordinate al paziente."
+          : "Appuntamento creato e confermato. Usa «Scrivi la conferma» per avvisare il paziente.",
       );
       return;
     }
@@ -226,15 +272,55 @@ export default function Scheduler({
     <div className="mt-3 rounded-xl border border-sage-200 bg-sage-50/40 p-4 space-y-4">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h3 className="font-medium">{moving ? "Sposta l'appuntamento" : "Fissa il prossimo appuntamento"}</h3>
+          <h3 className="font-medium">
+            {creating ? "Nuovo appuntamento" : moving ? "Sposta l'appuntamento" : "Fissa il prossimo appuntamento"}
+          </h3>
           <p className="text-xs text-stone-600">
-            {booking.name} {booking.surname} · Scegli una fascia libera nel calendario oppure scrivi giorno e ora a mano.
+            {booking ? `${booking.name} ${booking.surname} · ` : moving ? `${moving.name} ${moving.surname} · ` : ""}
+            Scegli una fascia libera nel calendario oppure scrivi giorno e ora a mano.
           </p>
         </div>
         <button onClick={onClose} className="p-1 text-stone-500 hover:text-stone-800" aria-label="Chiudi">
           <X className="w-4 h-4" />
         </button>
       </div>
+
+      {creating && (
+        <div className="space-y-2">
+          <p className="text-sm text-stone-600">Paziente</p>
+          <div className="grid sm:grid-cols-2 gap-3">
+            {(
+              [
+                ["name", "Nome", "text", "off"],
+                ["surname", "Cognome", "text", "off"],
+                ["email", "Email", "email", "off"],
+                ["phone", "Telefono (facoltativo)", "tel", "off"],
+              ] as const
+            ).map(([key, label, type, auto]) => (
+              <label key={key} className="text-sm">
+                <span className="block text-stone-600 mb-1">{label}</span>
+                <input
+                  type={type}
+                  autoComplete={auto}
+                  value={patient[key]}
+                  onChange={(e) => setPatient((p) => ({ ...p, [key]: e.target.value }))}
+                  className="w-full rounded-lg border border-stone-300 px-3 py-2 bg-white"
+                />
+              </label>
+            ))}
+          </div>
+          {showPatientErrors && patientErrors.length > 0 && (
+            <ul role="alert" className="text-xs text-red-700 space-y-0.5">
+              {patientErrors.map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+            </ul>
+          )}
+          <p className="text-xs text-stone-500">
+            Solo i dati per contattare il paziente: niente note o motivi della richiesta.
+          </p>
+        </div>
+      )}
 
       <WeekGrid
         week={week}
@@ -289,13 +375,21 @@ export default function Scheduler({
                 Online
               </button>
             </div>
-            {mode === "online" && (
+            {mode === "online" && !creating && (
               <p className="text-xs text-stone-500 mt-1">
                 Alla conferma di ogni seduta online partirà la richiesta di pagamento, come per il primo colloquio.
               </p>
             )}
+            {mode === "online" && creating && (
+              <label className="mt-2 flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={free} onChange={(e) => setFree(e.target.checked)} />
+                Seduta gratuita (casi straordinari)
+                {!free && <span className="text-xs text-stone-500">· altrimenti andrà in «In attesa di bonifico»</span>}
+              </label>
+            )}
           </div>
 
+          {!creating && (
           <div>
             <p className="text-sm text-stone-600 mb-1">Ripeti</p>
             <div className="flex flex-wrap gap-2">
@@ -327,13 +421,14 @@ export default function Scheduler({
               </label>
             )}
           </div>
+          )}
         </>
       )}
 
       {occurrences.length > 0 && (
         <div>
           <p className="text-sm text-stone-600 mb-1">
-            {occurrences.length === 1 ? "Seduta" : "Sedute"} da {moving ? "spostare" : "proporre"}
+            {occurrences.length === 1 ? "Seduta" : "Sedute"} da {creating ? "fissare" : moving ? "spostare" : "proporre"}
           </p>
           <ul className="space-y-1">
             {occurrences.map((o) => {
@@ -378,6 +473,12 @@ export default function Scheduler({
             Il vecchio orario torna libero. Dopo lo spostamento ti preparo l'email per avvisare la persona.
           </p>
         )
+      ) : creating ? (
+        <p className="text-xs text-stone-600">
+          {mode === "online" && !free
+            ? "L'appuntamento va in «In attesa di bonifico»: da lì invii le coordinate e lo confermi quando arriva il bonifico."
+            : "L'appuntamento viene creato già confermato. Dopo potrai fissare le sedute successive."}
+        </p>
       ) : (
         <p className="text-xs text-stone-600">
           Le sedute restano <strong>da confermare</strong>: tengono occupato l'orario (nessuno può prenotarlo dal sito) e una
@@ -399,6 +500,8 @@ export default function Scheduler({
         >
           {saving ? (
             <Loader2 className="w-4 h-4 animate-spin" />
+          ) : creating ? (
+            "Crea l'appuntamento"
           ) : moving ? (
             "Sposta qui"
           ) : chosen.length > 1 ? (

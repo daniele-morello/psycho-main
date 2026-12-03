@@ -39,6 +39,17 @@ Versione in vigore nel codice: **2026-12-03** (solo modulo «Chiedo informazioni
 - [ ] Supabase gratuito va in pausa dopo circa una settimana senza attività: in
       pausa il modulo contatti non salva le richieste.
 
+## Appuntamenti inseriti dalla dottoressa
+
+- [ ] Dal 3/12/2026 la dottoressa inserisce gli appuntamenti dall'area riservata
+      («Nuovo appuntamento»): nome, cognome, email, telefono facoltativo, data,
+      ora e modalità finiscono su Supabase (UE). L'informativa del sito non li
+      copre: vanno indicati nell'informativa per i pazienti consegnata allo
+      studio (strumenti usati: Supabase; se collegato, Google Calendar con soli
+      codici; Gmail per le email; banca per i bonifici).
+- [ ] Decidere per quanto conservare gli appuntamenti (oggi restano finché non
+      vengono eliminati dall'archivio).
+
 ## Se si riattiva la prenotazione online
 
 - [ ] Riprendere l'informativa «2026-11-24» (commit 3af1dba), che descrive

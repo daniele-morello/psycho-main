@@ -162,6 +162,7 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
   const [confirmSkip, setConfirmSkip] = useState<{ id: string; series: boolean } | null>(null);
   const [confirmFree, setConfirmFree] = useState<string | null>(null);
   const [confirmPaid, setConfirmPaid] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -375,10 +376,35 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
         <p className="text-sm text-stone-600">
           Da confermare: <strong>{pending.length}</strong> · In attesa di bonifico: <strong>{awaiting.length}</strong>
         </p>
-        <button onClick={() => void load()} className="p-2 text-stone-500 hover:text-stone-800" aria-label="Aggiorna" title="Aggiorna">
-          <RefreshCw className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            className={primary + " inline-flex items-center gap-1"}
+            onClick={() => {
+              setNotice("");
+              setPlanner(null);
+              setCreating(true);
+            }}
+          >
+            <CalendarPlus className="w-4 h-4" /> Nuovo appuntamento
+          </button>
+          <button onClick={() => void load()} className="p-2 text-stone-500 hover:text-stone-800" aria-label="Aggiorna" title="Aggiorna">
+            <RefreshCw className="w-4 h-4" />
+          </button>
+        </div>
       </div>
+
+      {creating && (
+        <Scheduler
+          api={api}
+          onClose={() => setCreating(false)}
+          onDone={async (message) => {
+            setCreating(false);
+            setNotice(message);
+            await load();
+            onChange();
+          }}
+        />
+      )}
 
       {error && (
         <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">

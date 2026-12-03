@@ -99,6 +99,18 @@ export type Booking = {
   first_booking_id: string | null;
   series_id: string | null;
   payment_waived: boolean; // seduta online gratuita (casi straordinari)
+  created_by_admin: boolean; // appuntamento inserito dalla professionista
+};
+
+// Nuovo appuntamento inserito dalla professionista (prima seduta di un paziente).
+export type NewBooking = {
+  name: string;
+  surname: string;
+  email: string;
+  phone: string;
+  mode: Booking["mode"];
+  free: boolean;
+  start: string; // ISO
 };
 
 export type BookingAction =
@@ -145,7 +157,7 @@ export type CalendarData = {
 };
 
 const BOOKING_COLUMNS =
-  "id,ref,created_at,starts_at,ends_at,mode,status,name,surname,email,phone,confirm_deadline,payment_deadline,price_cents,pay_token,link_sent_at,paid_at,first_booking_id,series_id,payment_waived," +
+  "id,ref,created_at,starts_at,ends_at,mode,status,name,surname,email,phone,confirm_deadline,payment_deadline,price_cents,pay_token,link_sent_at,paid_at,first_booking_id,series_id,payment_waived,created_by_admin," +
   "first:bookings!bookings_first_booking_id_fkey(name,surname,email,phone)";
 
 type BookingRowWithFirst = Booking & {
@@ -180,6 +192,7 @@ export type RequestsApi = {
   calendar(from: string, to: string): Promise<CalendarData>;
   schedule(id: string, mode: Booking["mode"], starts: string[]): Promise<{ code?: string }>;
   move(id: string, start: string): Promise<{ code?: string }>;
+  createBooking(input: NewBooking): Promise<{ code?: string }>;
 };
 
 async function invokeManage(client: SupabaseClient, body: Record<string, unknown>): Promise<{ code?: string; data?: unknown }> {
@@ -329,6 +342,10 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       const { code } = await invokeManage(client, { action: "move", id, start });
       return { code };
     },
+    async createBooking(input) {
+      const { code } = await invokeManage(client, { action: "create", ...input });
+      return { code };
+    },
   };
 }
 
@@ -438,6 +455,7 @@ export function demoApi(): RequestsApi {
     first_booking_id: null,
     series_id: null,
     payment_waived: false,
+    created_by_admin: false,
     ...b,
   });
   const ACTIVE: BookingStatus[] = ["pending", "proposed", "awaiting_payment", "confirmed", "paid"];
@@ -525,6 +543,33 @@ export function demoApi(): RequestsApi {
             series_id: series,
           }),
         ),
+      ];
+      return {};
+    },
+    async createBooking(input) {
+      const start = Date.parse(input.start);
+      const length = settings.session_minutes * 60_000;
+      if (overlaps(start, start + length)) return { code: "slot_taken" };
+      const online = input.mode === "online";
+      bookings = [
+        ...bookings,
+        demoBooking({
+          id: crypto.randomUUID(),
+          ref: Math.random().toString(16).slice(2, 8).toUpperCase(),
+          status: online && !input.free ? "awaiting_payment" : "confirmed",
+          mode: input.mode,
+          name: input.name,
+          surname: input.surname,
+          email: input.email,
+          phone: input.phone || null,
+          starts_at: new Date(start).toISOString(),
+          ends_at: new Date(start + length).toISOString(),
+          confirm_deadline: null,
+          created_by_admin: true,
+          payment_waived: online && input.free,
+          price_cents: online && !input.free ? payment.online_price_cents : null,
+          payment_deadline: online && !input.free ? new Date(Date.now() + payment.payment_window_hours * 3_600_000).toISOString() : null,
+        }),
       ];
       return {};
     },

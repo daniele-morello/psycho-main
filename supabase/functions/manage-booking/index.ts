@@ -21,6 +21,9 @@ import { corsHeaders, json, readJson } from "../_shared/http.ts";
 //   schedule      fissa una o più sedute successive (stato "proposed")
 //   move          sposta un appuntamento attivo (anche quelli nati dal sito)
 //   waive_payment conferma una seduta online senza pagamento (casi straordinari)
+//   create        nuovo appuntamento inserito dalla professionista (prima seduta di
+//                 un paziente): in presenza confermato, online con richiesta di
+//                 bonifico oppure gratuito
 //   calendar      occupazione del periodo: impegni Google (solo occupato/libero),
 //                 blocchi, prenotazioni (solo codice e stato) e orari di lavoro
 // Ogni cambio allinea l'evento nel calendario "Prenotazioni sito".
@@ -41,7 +44,12 @@ const ACTIONS = [
   "schedule",
   "move",
   "calendar",
+  "create",
 ];
+const PERSON_NAME = /^[\p{L}][\p{L}\p{M}\s'‘’ʼ-]{0,79}$/u;
+const PHONE_NUMBER = /^\+?[0-9]{6,30}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const text = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max + 1) : "");
 const DAY = 86_400_000;
 const MAX_SERIES = 26;
 const MAX_AHEAD_DAYS = 400;
@@ -91,6 +99,61 @@ Deno.serve(async (request: Request) => {
       return json(request, METHODS, 400, { code: "invalid" });
     }
     return json(request, METHODS, 200, await calendar(supabase, from, to));
+  }
+
+  if (action === "create") {
+    const name = text(body?.name, 80);
+    const surname = text(body?.surname, 80);
+    const email = text(body?.email, 254).toLowerCase();
+    const phone = text(body?.phone, 30).replace(/[\s.-]/g, "");
+    const mode = body?.mode === "online" || body?.mode === "in_presenza" ? body.mode : null;
+    const free = body?.free === true;
+    const start = isoOrNull(body?.start);
+    if (
+      !PERSON_NAME.test(name) || !PERSON_NAME.test(surname) || !EMAIL.test(email) || email.length > 254 ||
+      (phone && !PHONE_NUMBER.test(phone)) || !mode || start === null
+    ) {
+      return json(request, METHODS, 400, { code: "invalid" });
+    }
+    if (start <= now || start > now + MAX_AHEAD_DAYS * DAY) return json(request, METHODS, 400, { code: "invalid_date" });
+
+    const { data: s } = await supabase.from("booking_settings").select("*").single();
+    const settings = s as Settings | null;
+    if (!settings) return json(request, METHODS, 503, { code: "unavailable" });
+
+    const row: Record<string, unknown> = {
+      created_by_admin: true,
+      name,
+      surname,
+      email,
+      phone: phone || null,
+      mode,
+      starts_at: new Date(start).toISOString(),
+      ends_at: new Date(start + settings.session_minutes * 60_000).toISOString(),
+      status: "confirmed",
+    };
+    if (mode === "online" && free) {
+      row.payment_waived = true;
+    } else if (mode === "online") {
+      if (!onlinePaymentReady(settings)) return json(request, METHODS, 409, { code: "payment_not_configured" });
+      const deadline = Math.min(
+        now + settings.payment_window_hours * 3_600_000,
+        start - settings.payment_cutoff_hours * 3_600_000,
+      );
+      if (deadline <= now) return json(request, METHODS, 409, { code: "too_late_to_pay" });
+      row.status = "awaiting_payment";
+      row.price_cents = settings.online_price_cents;
+      row.payment_deadline = new Date(deadline).toISOString();
+    }
+
+    const { data: created, error } = await supabase.from("bookings").insert(row).select(COLUMNS).single();
+    if (error || !created) {
+      if (error?.code === "23P01") return json(request, METHODS, 409, { code: "slot_taken" });
+      console.error(JSON.stringify({ event: "create_failed", code: error?.code ?? "unknown" }));
+      return json(request, METHODS, 503, { code: "unavailable" });
+    }
+    await syncCalendarEvent(supabase, created as Row);
+    return json(request, METHODS, 200, { ok: true, id: (created as Row).id });
   }
 
   const id = typeof body?.id === "string" && UUID.test(body.id) ? body.id : null;

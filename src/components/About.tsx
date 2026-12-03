@@ -26,19 +26,13 @@ export default function About() {
           <div className="reveal relative">
             <div className="absolute -top-6 -left-6 w-40 h-40 bg-sage-100 rounded-2xl -z-10" />
             <img
-              src="https://images.pexels.com/photos/4098357/pexels-photo-4098357.jpeg?auto=compress&cs=tinysrgb&w=800"
+              src={`${import.meta.env.BASE_URL}images/ritratto.jpg`}
               alt="Dr.ssa Jerarda Damaris Ceglia"
               draggable={false}
               onDragStart={(event) => event.preventDefault()}
               onContextMenu={(event) => event.preventDefault()}
               className="portrait-protected rounded-2xl shadow-xl w-full object-cover"
             />
-            <div className="absolute -bottom-6 -right-6 bg-clay-50 p-5 rounded-xl shadow-lg max-w-[200px] hidden sm:block">
-              <p className="font-cormorant text-3xl text-sage-600">15+</p>
-              <p className="text-sm text-stone-600 mt-1">
-                anni di esperienza clinica
-              </p>
-            </div>
           </div>
 
           <div className="reveal">

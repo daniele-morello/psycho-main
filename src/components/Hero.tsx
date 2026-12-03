@@ -8,7 +8,7 @@ export default function Hero() {
     >
       <div className="absolute inset-0">
         <img
-          src="https://images.pexels.com/photos/5850079/pexels-photo-5850079.jpeg?auto=compress&cs=tinysrgb&w=1920"
+          src={`${import.meta.env.BASE_URL}images/paesaggio.jpg`}
           alt="Paesaggio sereno all'alba"
           className="w-full h-full object-cover"
         />

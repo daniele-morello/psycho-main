@@ -1,0 +1,48 @@
+# Informativa privacy: cosa resta da verificare
+
+Promemoria interno, non pubblicato nel sito. L'informativa pubblica
+(`src/components/PrivacyNoticeBody.tsx` e `public/informativa-privacy.html`,
+da tenere uguali) è scritta per il paziente; i dubbi aperti stanno qui.
+
+Versione in vigore nel codice: **2026-12-03** (solo modulo «Chiedo informazioni»).
+
+## Dati dello studio
+
+- [ ] Sede, telefono, Ordine e numero di iscrizione all'Albo: oggi sono dati di
+      esempio («Via dei Colli 18, Padova», «+39 340 123 4567», «n. 4521»).
+- [ ] Partita IVA e, se c'è, PEC.
+- [ ] Ritratto in «Chi sono»: è una foto di repertorio, da sostituire con la foto
+      della dottoressa (`public/images/ritratto.jpg`).
+
+## Scelte da far confermare (consulente privacy o Ordine)
+
+- [ ] Basi giuridiche scritte al punto 4: articolo 6.1.b per rispondere e per le
+      email, 6.1.f per il limite di invii, 6.1.c/f per obblighi di legge e difesa.
+- [ ] Dati sulla salute scritti spontaneamente nel messaggio: articolo 9.2.h e
+      9.3 (finalità di cura, segreto professionale).
+- [ ] Tempi di conservazione delle richieste: 6 mesi dalla chiusura, massimo 12.
+
+## Fornitori
+
+- [ ] Contratti di trattamento dati (DPA) con Supabase, Resend, Google, GitHub.
+- [ ] Trasferimenti negli USA: verificare per ciascun fornitore se è nel
+      Data Privacy Framework UE-USA o se usa le clausole contrattuali standard
+      (in particolare Resend). Con il dominio, scegliere la regione UE di Resend.
+- [ ] Tempi di conservazione dei log tecnici di GitHub Pages e Supabase.
+
+## Tecnico
+
+- [ ] Pulizia automatica dei codici del limite di invii dopo 48 ore (oggi c'è la
+      funzione nel database ma non parte da sola).
+- [ ] Cancellazione automatica delle richieste scadute (oggi la fa la
+      professionista dall'area riservata).
+- [ ] Supabase gratuito va in pausa dopo circa una settimana senza attività: in
+      pausa il modulo contatti non salva le richieste.
+
+## Se si riattiva la prenotazione online
+
+- [ ] Riprendere l'informativa «2026-11-24» (commit 3af1dba), che descrive
+      prenotazioni, sedute successive, bonifico e calendario, e riscriverla con
+      lo stesso stile di questa.
+- [ ] Ripubblicare la funzione `book` dal repository (su Supabase oggi c'è una
+      versione che risponde solo «non disponibile»).

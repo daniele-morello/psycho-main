@@ -5,7 +5,10 @@ import PrivacyNoticeDialog from "@/components/PrivacyNoticeDialog";
 import BookingForm from "@/components/BookingForm";
 import { emailError, personNameError, phoneError } from "@/lib/validation";
 
-const PRIVACY_VERSION = "2026-11-24";
+const PRIVACY_VERSION = "2026-12-03";
+// Prenotazione online del primo colloquio: per ora spenta. Rimettere true per
+// mostrare di nuovo la scelta «Chiedo informazioni / Prenoto il primo colloquio».
+const BOOKING_ENABLED = false;
 const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY;
 
 const services = [
@@ -234,6 +237,7 @@ export default function Contact() {
           </div>
 
           <div className="reveal">
+            {BOOKING_ENABLED && (
             <div className="flex gap-2 mb-4" role="group" aria-label="Tipo di richiesta">
               {(
                 [
@@ -257,7 +261,8 @@ export default function Contact() {
                 </button>
               ))}
             </div>
-            {kind === "booking" ? (
+            )}
+            {BOOKING_ENABLED && kind === "booking" ? (
               <BookingForm onOpenPrivacy={() => setPrivacyOpen(true)} />
             ) : status === "success" ? (
               <div className="bg-clay-50 rounded-2xl p-10 text-center h-full flex flex-col items-center justify-center">

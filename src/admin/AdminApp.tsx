@@ -8,6 +8,7 @@ import Blocks from "@/admin/Blocks";
 import Availability from "@/admin/Availability";
 import Payment from "@/admin/Payment";
 import Bookings from "@/admin/Bookings";
+import Patients from "@/admin/Patients";
 import { bookingTodo, supabaseApi, type RequestsApi } from "@/admin/api";
 
 const IDLE_LIMIT_MS = 20 * 60 * 1000;
@@ -395,7 +396,7 @@ export function Shell({
   api: RequestsApi;
   demo?: boolean;
 }) {
-  type Tab = "bookings" | "requests" | "settings" | "blocks" | "availability" | "payment";
+  type Tab = "bookings" | "patients" | "requests" | "settings" | "blocks" | "availability" | "payment";
   const [tab, setTab] = useState<Tab>("bookings");
   const [todo, setTodo] = useState({ pending: 0, proposedDue: 0, linkMissing: 0, awaiting: 0 });
 
@@ -414,6 +415,7 @@ export function Shell({
 
   const tabs: { id: Tab; label: string; badge?: number }[] = [
     { id: "bookings", label: "Prenotazioni", badge: todo.pending + todo.proposedDue + todo.linkMissing },
+    { id: "patients", label: "Pazienti" },
     { id: "requests", label: "Richieste" },
     { id: "settings", label: "Impostazioni prenotazioni" },
     { id: "blocks", label: "Blocchi" },
@@ -471,6 +473,8 @@ export function Shell({
       )}
       {tab === "bookings" ? (
         <Bookings api={api} onChange={() => void refreshTodo()} />
+      ) : tab === "patients" ? (
+        <Patients api={api} onChange={() => void refreshTodo()} />
       ) : tab === "requests" ? (
         <Requests api={api} />
       ) : tab === "settings" ? (

@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.57.4";
 import { ACTIVE_BOOKING_STATUSES, onlinePaymentReady, type Settings } from "../_shared/availability.ts";
-import { type BookingRow, syncCalendarEvent } from "../_shared/bookings.ts";
+import { type BookingRow, expireBookings, syncCalendarEvent } from "../_shared/bookings.ts";
 import { freeBusy, serviceAccount } from "../_shared/google.ts";
 import { corsHeaders, json, readJson } from "../_shared/http.ts";
 
@@ -10,9 +10,12 @@ import { corsHeaders, json, readJson } from "../_shared/http.ts";
 // fattore. Il controllo è fatto dal database (is_admin) con il token di chi chiama.
 //
 // Azioni:
-//   confirm       pending / proposed -> confirmed (in presenza) o awaiting_payment (online:
-//                 si chiede il bonifico anticipato)
+//   confirm       stessa regola per tutte le sedute, online o in presenza:
+//                 transfer=false -> confirmed (anche da awaiting_payment)
+//                 transfer=true  -> awaiting_payment, si chiede il bonifico
 //   mark_paid     awaiting_payment -> paid: bonifico ricevuto, appuntamento confermato
+//                 confirmed -> paid: seduta pagata in altro modo (dalla scheda Pazienti)
+//   mark_unpaid   paid -> confirmed: corregge una seduta segnata pagata per errore
 //   decline       pending -> declined
 //   cancel        proposed / confirmed / awaiting_payment / paid -> cancelled
 //   cancel_series annulla questa seduta proposta e le successive della stessa serie
@@ -20,13 +23,17 @@ import { corsHeaders, json, readJson } from "../_shared/http.ts";
 //   delete        cancella la prenotazione (e, se è la prima, le sedute collegate)
 //   schedule      fissa una o più sedute successive (stato "proposed")
 //   move          sposta un appuntamento attivo (anche quelli nati dal sito)
-//   waive_payment conferma una seduta online senza pagamento (casi straordinari)
 //   create        nuovo appuntamento inserito dalla professionista (prima seduta di
-//                 un paziente): in presenza confermato, online con richiesta di
-//                 bonifico oppure gratuito
+//                 un paziente): confermato subito oppure con richiesta di bonifico
 //   calendar      occupazione del periodo: impegni Google (solo occupato/libero),
 //                 blocchi, prenotazioni (solo codice e stato) e orari di lavoro
+//   expire        segna come scadute le prenotazioni non confermate o non pagate in
+//                 tempo e libera gli orari (anche all'apertura del calendario)
 // Ogni cambio allinea l'evento nel calendario "Prenotazioni sito".
+//
+// Orari già occupati da un'altra prenotazione: create, schedule e move li
+// rifiutano (slot_taken) a meno che arrivi allow_overlap=true, che l'area
+// riservata manda solo dopo l'avviso.
 
 const METHODS = "POST";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -35,7 +42,7 @@ const COLUMNS =
 const ACTIONS = [
   "confirm",
   "mark_paid",
-  "waive_payment",
+  "mark_unpaid",
   "decline",
   "cancel",
   "cancel_series",
@@ -45,6 +52,7 @@ const ACTIONS = [
   "move",
   "calendar",
   "create",
+  "expire",
 ];
 const PERSON_NAME = /^[\p{L}][\p{L}\p{M}\s'‘’ʼ-]{0,79}$/u;
 const PHONE_NUMBER = /^\+?[0-9]{6,30}$/;
@@ -66,6 +74,41 @@ const isoOrNull = (v: unknown) => {
   const t = Date.parse(v);
   return Number.isFinite(t) ? t : null;
 };
+
+// C'è un'altra prenotazione attiva in quell'intervallo?
+async function overlapsBooking(supabase: SupabaseClient, start: number, end: number, skipId?: string): Promise<boolean> {
+  let query = supabase
+    .from("bookings")
+    .select("id")
+    .in("status", ACTIVE_BOOKING_STATUSES)
+    .lt("starts_at", new Date(end).toISOString())
+    .gt("ends_at", new Date(start).toISOString());
+  if (skipId) query = query.neq("id", skipId);
+  const { data, error } = await query.limit(1);
+  if (error) throw new Error("overlap_check_failed");
+  return (data ?? []).length > 0;
+}
+
+// Richiesta di bonifico: prezzo e scadenza, oppure il motivo per cui non si può chiedere.
+function paymentRequest(
+  settings: Settings,
+  start: number,
+  now: number,
+): { code: string } | { patch: { status: string; price_cents: number | null; payment_deadline: string } } {
+  if (!onlinePaymentReady(settings)) return { code: "payment_not_configured" };
+  const deadline = Math.min(
+    now + settings.payment_window_hours * 3_600_000,
+    start - settings.payment_cutoff_hours * 3_600_000,
+  );
+  if (deadline <= now) return { code: "too_late_to_pay" };
+  return {
+    patch: {
+      status: "awaiting_payment",
+      price_cents: settings.online_price_cents,
+      payment_deadline: new Date(deadline).toISOString(),
+    },
+  };
+}
 
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request, METHODS) });
@@ -91,6 +134,11 @@ Deno.serve(async (request: Request) => {
 
   const supabase = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const now = Date.now();
+  const allowOverlap = body?.allow_overlap === true;
+
+  if (action === "expire") {
+    return json(request, METHODS, 200, { ok: true, expired: await expireBookings(supabase) });
+  }
 
   if (action === "calendar") {
     const from = isoOrNull(body?.from);
@@ -98,6 +146,7 @@ Deno.serve(async (request: Request) => {
     if (from === null || to === null || to <= from || to - from > MAX_AHEAD_DAYS * DAY) {
       return json(request, METHODS, 400, { code: "invalid" });
     }
+    await expireBookings(supabase);
     return json(request, METHODS, 200, await calendar(supabase, from, to));
   }
 
@@ -107,7 +156,8 @@ Deno.serve(async (request: Request) => {
     const email = text(body?.email, 254).toLowerCase();
     const phone = text(body?.phone, 30).replace(/[\s.-]/g, "");
     const mode = body?.mode === "online" || body?.mode === "in_presenza" ? body.mode : null;
-    const free = body?.free === true;
+    // Senza "transfer" vale la vecchia regola (pagina dell'area riservata non aggiornata).
+    const transfer = typeof body?.transfer === "boolean" ? body.transfer : mode === "online" && body?.free !== true;
     const start = isoOrNull(body?.start);
     if (
       !PERSON_NAME.test(name) || !PERSON_NAME.test(surname) || !EMAIL.test(email) || email.length > 254 ||
@@ -121,6 +171,10 @@ Deno.serve(async (request: Request) => {
     const settings = s as Settings | null;
     if (!settings) return json(request, METHODS, 503, { code: "unavailable" });
 
+    const end = start + settings.session_minutes * 60_000;
+    const overlap = await overlapsBooking(supabase, start, end);
+    if (overlap && !allowOverlap) return json(request, METHODS, 409, { code: "slot_taken" });
+
     const row: Record<string, unknown> = {
       created_by_admin: true,
       name,
@@ -129,21 +183,14 @@ Deno.serve(async (request: Request) => {
       phone: phone || null,
       mode,
       starts_at: new Date(start).toISOString(),
-      ends_at: new Date(start + settings.session_minutes * 60_000).toISOString(),
+      ends_at: new Date(end).toISOString(),
       status: "confirmed",
+      allow_overlap: overlap,
     };
-    if (mode === "online" && free) {
-      row.payment_waived = true;
-    } else if (mode === "online") {
-      if (!onlinePaymentReady(settings)) return json(request, METHODS, 409, { code: "payment_not_configured" });
-      const deadline = Math.min(
-        now + settings.payment_window_hours * 3_600_000,
-        start - settings.payment_cutoff_hours * 3_600_000,
-      );
-      if (deadline <= now) return json(request, METHODS, 409, { code: "too_late_to_pay" });
-      row.status = "awaiting_payment";
-      row.price_cents = settings.online_price_cents;
-      row.payment_deadline = new Date(deadline).toISOString();
+    if (transfer) {
+      const payment = paymentRequest(settings, start, now);
+      if ("code" in payment) return json(request, METHODS, 409, { code: payment.code });
+      Object.assign(row, payment.patch);
     }
 
     const { data: created, error } = await supabase.from("bookings").insert(row).select(COLUMNS).single();
@@ -180,15 +227,18 @@ Deno.serve(async (request: Request) => {
     }
     const { data: s } = await supabase.from("booking_settings").select("session_minutes").single();
     const minutes = (s?.session_minutes as number | undefined) ?? 50;
+    const overlaps = await Promise.all(times.map((t) => overlapsBooking(supabase, t, t + minutes * 60_000)));
+    if (overlaps.includes(true) && !allowOverlap) return json(request, METHODS, 409, { code: "slot_taken" });
     const seriesId = times.length > 1 ? crypto.randomUUID() : null;
     const { error } = await supabase.from("bookings").insert(
-      times.map((t) => ({
+      times.map((t, i) => ({
         first_booking_id: rootId,
         series_id: seriesId,
         starts_at: new Date(t).toISOString(),
         ends_at: new Date(t + minutes * 60_000).toISOString(),
         mode,
         status: "proposed",
+        allow_overlap: overlaps[i],
       })),
     );
     if (error) {
@@ -207,9 +257,12 @@ Deno.serve(async (request: Request) => {
       return json(request, METHODS, 400, { code: "invalid_date" });
     }
     const length = Date.parse(booking.ends_at) - Date.parse(booking.starts_at);
-    const patch: Record<string, string> = {
+    const overlap = await overlapsBooking(supabase, start, start + length, id);
+    if (overlap && !allowOverlap) return json(request, METHODS, 409, { code: "slot_taken" });
+    const patch: Record<string, string | boolean> = {
       starts_at: new Date(start).toISOString(),
       ends_at: new Date(start + length).toISOString(),
+      allow_overlap: overlap,
     };
     if (booking.status === "pending") {
       // La scadenza per confermare non può superare il nuovo inizio.
@@ -232,26 +285,26 @@ Deno.serve(async (request: Request) => {
     }
   }
 
-  if (action === "waive_payment") {
-    // Casi straordinari: seduta online confermata senza pagamento.
-    if (booking.mode !== "online" || !["pending", "proposed", "awaiting_payment"].includes(booking.status)) {
+  if (action === "mark_paid") {
+    if (booking.status !== "awaiting_payment" && booking.status !== "confirmed") {
       return json(request, METHODS, 409, { code: "wrong_status" });
     }
-    if (Date.parse(booking.starts_at) <= now) return json(request, METHODS, 409, { code: "too_late" });
-    await supabase
-      .from("bookings")
-      .update({ status: "confirmed", payment_waived: true, pay_token: null, payment_deadline: null, price_cents: null })
-      .eq("id", id)
-      .eq("status", booking.status);
-  }
-
-  if (action === "mark_paid") {
-    if (booking.status !== "awaiting_payment") return json(request, METHODS, 409, { code: "wrong_status" });
-    await supabase
+    const { error } = await supabase
       .from("bookings")
       .update({ status: "paid", paid_at: new Date(now).toISOString() })
       .eq("id", id)
-      .eq("status", "awaiting_payment");
+      .eq("status", booking.status);
+    if (error) return json(request, METHODS, 503, { code: "unavailable" });
+  }
+
+  if (action === "mark_unpaid") {
+    if (booking.status !== "paid") return json(request, METHODS, 409, { code: "wrong_status" });
+    const { error } = await supabase
+      .from("bookings")
+      .update({ status: "confirmed", paid_at: null })
+      .eq("id", id)
+      .eq("status", "paid");
+    if (error) return json(request, METHODS, 503, { code: "unavailable" });
   }
 
   if (action === "cancel_series") {
@@ -294,36 +347,24 @@ Deno.serve(async (request: Request) => {
   }
 
   if (action === "confirm") {
-    if (booking.status !== "pending" && booking.status !== "proposed") {
-      return json(request, METHODS, 409, { code: "wrong_status" });
-    }
+    // Senza "transfer" vale la vecchia regola (pagina dell'area riservata non aggiornata).
+    const transfer = typeof body?.transfer === "boolean" ? body.transfer : booking.mode === "online";
     const previous = booking.status;
+    const allowed = transfer ? ["pending", "proposed"] : ["pending", "proposed", "awaiting_payment"];
+    if (!allowed.includes(previous)) return json(request, METHODS, 409, { code: "wrong_status" });
     const start = Date.parse(booking.starts_at);
     if (start <= now) return json(request, METHODS, 409, { code: "too_late" });
 
-    if (booking.mode === "in_presenza") {
-      await supabase.from("bookings").update({ status: "confirmed" }).eq("id", id).eq("status", previous);
-    } else {
+    let patch: Record<string, unknown> = { status: "confirmed", price_cents: null, payment_deadline: null };
+    if (transfer) {
       const { data: s } = await supabase.from("booking_settings").select("*").single();
-      const settings = s as Settings | null;
-      if (!settings || !onlinePaymentReady(settings)) {
-        return json(request, METHODS, 409, { code: "payment_not_configured" });
-      }
-      const deadline = Math.min(
-        now + settings.payment_window_hours * 3_600_000,
-        start - settings.payment_cutoff_hours * 3_600_000,
-      );
-      if (deadline <= now) return json(request, METHODS, 409, { code: "too_late_to_pay" });
-      await supabase
-        .from("bookings")
-        .update({
-          status: "awaiting_payment",
-          price_cents: settings.online_price_cents,
-          payment_deadline: new Date(deadline).toISOString(),
-        })
-        .eq("id", id)
-        .eq("status", previous);
+      if (!s) return json(request, METHODS, 503, { code: "unavailable" });
+      const payment = paymentRequest(s as Settings, start, now);
+      if ("code" in payment) return json(request, METHODS, 409, { code: payment.code });
+      patch = payment.patch;
     }
+    const { error } = await supabase.from("bookings").update(patch).eq("id", id).eq("status", previous);
+    if (error) return json(request, METHODS, 503, { code: "unavailable" });
   }
 
   const { data: updated } = await supabase.from("bookings").select(COLUMNS).eq("id", id).single();

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { MapPin, Phone, Mail, Clock, CheckCircle2, Loader2 } from "lucide-react";
+import { MapPin, Video, Phone, Mail, CheckCircle2, Loader2 } from "lucide-react";
 import PrivacyNoticeDialog from "@/components/PrivacyNoticeDialog";
 import BookingForm from "@/components/BookingForm";
 import { emailError, personNameError, phoneError } from "@/lib/validation";
 
-const PRIVACY_VERSION = "2026-12-03";
+const PRIVACY_VERSION = "2026-12-14";
 // Prenotazione online del primo colloquio: per ora spenta. Rimettere true per
 // mostrare di nuovo la scelta «Chiedo informazioni / Prenoto il primo colloquio».
 const BOOKING_ENABLED = false;
@@ -109,7 +109,6 @@ export default function Contact() {
       email: email.trim(),
       phone: phone.trim(),
       message: String(formData.get("message") || "").trim(),
-      preferred_time: String(formData.get("preferred_time") || ""),
       service: selectedService,
       consultation_mode: consultationMode,
       privacyAccepted: formData.get("privacy_accepted") === "on",
@@ -198,6 +197,15 @@ export default function Contact() {
               </div>
               <div className="flex gap-4">
                 <span className="flex-shrink-0 flex items-center justify-center w-12 h-12 rounded-full bg-sage-600/50 text-sage-200">
+                  <Video className="w-5 h-5" strokeWidth={1.5} />
+                </span>
+                <div>
+                  <h3 className="font-medium mb-1">Online</h3>
+                  <p className="text-sm text-sage-100/70">Sedute in videochiamata</p>
+                </div>
+              </div>
+              <div className="flex gap-4">
+                <span className="flex-shrink-0 flex items-center justify-center w-12 h-12 rounded-full bg-sage-600/50 text-sage-200">
                   <Phone className="w-5 h-5" strokeWidth={1.5} />
                 </span>
                 <div>
@@ -220,17 +228,6 @@ export default function Contact() {
                   >
                     {STUDIO_EMAIL}
                   </a>
-                </div>
-              </div>
-              <div className="flex gap-4">
-                <span className="flex-shrink-0 flex items-center justify-center w-12 h-12 rounded-full bg-sage-600/50 text-sage-200">
-                  <Clock className="w-5 h-5" strokeWidth={1.5} />
-                </span>
-                <div>
-                  <h3 className="font-medium mb-1">Orari</h3>
-                  <p className="text-sm text-sage-100/70">
-                    Lun – Ven: 9:00 – 19:00
-                  </p>
                 </div>
               </div>
             </div>
@@ -506,17 +503,6 @@ export default function Contact() {
                       {consultationError}
                     </p>
                   )}
-                </div>
-
-                <div>
-                  <label className="block text-sm text-stone-700 mb-2 font-medium">
-                    Orario preferito
-                  </label>
-                  <input
-                    name="preferred_time"
-                    className={inputClass}
-                    placeholder="Es. mattina, martedì pomeriggio"
-                  />
                 </div>
 
                 <div>

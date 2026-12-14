@@ -4,7 +4,7 @@ Promemoria interno, non pubblicato nel sito. L'informativa pubblica
 (`src/components/PrivacyNoticeBody.tsx` e `public/informativa-privacy.html`,
 da tenere uguali) è scritta per il paziente; i dubbi aperti stanno qui.
 
-Versione in vigore nel codice: **2026-12-03** (solo modulo «Chiedo informazioni»).
+Versione in vigore nel codice: **2026-12-14** (solo modulo «Chiedo informazioni»).
 
 ## Dati dello studio
 
@@ -47,8 +47,13 @@ Versione in vigore nel codice: **2026-12-03** (solo modulo «Chiedo informazioni
       copre: vanno indicati nell'informativa per i pazienti consegnata allo
       studio (strumenti usati: Supabase; se collegato, Google Calendar con soli
       codici; Gmail per le email; banca per i bonifici).
+- [ ] Scheda «Pazienti» (14/12/2026): elenco ricavato dagli appuntamenti già
+      salvati (contatti, sedute, stato del pagamento), nessun dato copiato e
+      nessuna nota clinica. Essere paziente di una psicoterapeuta è già un dato
+      sulla salute: indicarla nell'informativa consegnata allo studio e nel
+      registro dei trattamenti.
 - [ ] Decidere per quanto conservare gli appuntamenti (oggi restano finché non
-      vengono eliminati dall'archivio).
+      vengono eliminati dall'archivio o dalla scheda «Pazienti»).
 
 ## Se si riattiva la prenotazione online
 

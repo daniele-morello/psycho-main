@@ -43,8 +43,10 @@ export default function About() {
               Dr.ssa Jerarda Damaris Ceglia
             </h2>
             <p className="text-stone-600 leading-relaxed mb-5">
-              Psicologa e psicoterapeuta, mi sono laureata all'Università di
-              Caserta e mi sono specializzata in psicoterapia cognitivo-comportamentale.
+              Psicologa e psicoterapeuta, mi sono laureata all'Università
+              degli Studi della Campania <em>Luigi Vanvitelli</em>, a Caserta, dove mi
+              sono poi specializzata presso la Scuola Quadriennale di
+              Specializzazione in Psicoterapia Comportamentale e Cognitiva (CSP).
               Negli anni ho maturato esperienza clinica in strutture pubbliche e
               private, accompagnando adulti, coppie e adolescenti.
             </p>

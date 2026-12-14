@@ -60,12 +60,12 @@ export default function PrivacyNoticeBody() {
 
       <section className="space-y-2">
         <h3 className={H3}>3. Quando compili il modulo di contatto</h3>
-        <p>Se mandi una richiesta dal modulo «Chiedo informazioni» vengono salvati:</p>
+        <p>Se mandi una richiesta dal modulo di contatto vengono salvati:</p>
         <ul className="list-disc pl-5 space-y-1">
           <li>nome, cognome e indirizzo email;</li>
           <li>telefono, solo se lo inserisci;</li>
           <li>il servizio che ti interessa e la modalità preferita (online o in presenza);</li>
-          <li>l’orario preferito e il messaggio, solo se li inserisci;</li>
+          <li>il messaggio, solo se lo inserisci;</li>
           <li>
             la data e l’ora in cui hai confermato di aver letto questa
             informativa e quale versione hai letto;
@@ -176,8 +176,8 @@ export default function PrivacyNoticeBody() {
           </li>
           <li>
             <strong>Resend</strong>: invia le email automatiche. Riceve il tuo
-            indirizzo email, nome, cognome, il servizio scelto, l’orario
-            preferito e il telefono, ma non il testo del messaggio. Per
+            indirizzo email, nome, cognome, il servizio scelto, la modalità
+            preferita e il telefono, ma non il testo del messaggio. Per
             l’avviso alla professionista riceve solo nome e cognome.
           </li>
           <li>
@@ -282,7 +282,7 @@ export default function PrivacyNoticeBody() {
           pagina, con la data dell’ultimo aggiornamento.
         </p>
         <p>
-          Ultimo aggiornamento: 3 dicembre 2026 (versione «2026-12-03»). Insieme
+          Ultimo aggiornamento: 14 dicembre 2026 (versione «2026-12-14»). Insieme
           a ogni richiesta viene salvata la versione dell’informativa letta al
           momento dell’invio.
         </p>

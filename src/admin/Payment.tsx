@@ -142,21 +142,21 @@ export default function Payment({ api }: { api: RequestsApi }) {
     online_price_cents: Number.isNaN(cents) ? null : cents,
     bank_iban: normalizeIban(draft.bank_iban ?? "") || null,
   };
-  const onlineReady = terms.online_price_cents !== null && !!terms.bank_holder?.trim() && !!terms.bank_iban;
+  const transferReady = terms.online_price_cents !== null && !!terms.bank_holder?.trim() && !!terms.bank_iban;
 
   return (
     <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
       <section className="bg-white rounded-2xl border border-stone-200 p-6 space-y-5">
         <div>
-          <h2 className="text-lg font-medium mb-1">Pagamento delle sedute online: bonifico anticipato</h2>
+          <h2 className="text-lg font-medium mb-1">Pagamento con bonifico anticipato</h2>
           <p className="text-sm text-stone-500">
-            Per le sedute online accetti l'orario, invii le coordinate e confermi l'appuntamento solo quando ricevi il
-            bonifico. Le sedute in presenza si pagano allo studio.
+            Vale per ogni seduta, online o in presenza, quando scegli «Chiedi il bonifico»: invii le coordinate e
+            confermi l'appuntamento solo quando lo ricevi. Con «Conferma» l'appuntamento è confermato subito.
           </p>
-          <p className={"text-sm mt-2 " + (onlineReady ? "text-sage-700" : "text-clay-800")}>
-            {onlineReady
-              ? "Prenotazione online attiva sul sito."
-              : "Prenotazione online non attiva: servono prezzo, intestatario e IBAN. Finché mancano, dal sito si prenota solo in presenza."}
+          <p className={"text-sm mt-2 " + (transferReady ? "text-sage-700" : "text-clay-800")}>
+            {transferReady
+              ? "Puoi chiedere il bonifico."
+              : "Per chiedere il bonifico servono prezzo, intestatario e IBAN. Finché mancano puoi solo usare «Conferma»."}
           </p>
         </div>
 

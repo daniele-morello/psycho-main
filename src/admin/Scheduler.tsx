@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import type { Booking, CalendarData, RequestsApi } from "@/admin/api";
 import { computeSlots, zonedToUtc } from "../../supabase/functions/_shared/slots";
 import { closedHoliday } from "../../supabase/functions/_shared/holidays";
@@ -10,6 +10,8 @@ import { emailError, personNameError, phoneError } from "@/lib/validation";
 // Mostra la settimana con: fasce libere negli orari di lavoro (cliccabili),
 // impegni del Google Calendar (solo "Occupato", senza titolo), periodi bloccati e
 // prenotazioni (solo codice). Giorno e ora si possono anche scrivere a mano.
+// Si può scegliere anche un orario già occupato: prima di salvare un popup avvisa
+// e chiede conferma.
 
 const TZ = "Europe/Rome";
 const DAY = 86_400_000;
@@ -66,21 +68,25 @@ type Cadence = 0 | 1 | 2 | 4; // settimane tra una seduta e l'altra (0 = solo un
 type Occurrence = {
   start: number;
   blocking: string | null; // motivo per cui non si può fissare
+  occupied: string[]; // già occupato: si può scegliere, ma solo dopo il popup
+  booked: boolean; // occupato da un'altra prenotazione
   warnings: string[];
 };
 
 function check(start: number, minutes: number, data: CalendarData | null, skipId?: string): Occurrence {
   const end = start + minutes * 60_000;
   const warnings: string[] = [];
-  let blocking: string | null = null;
-  if (start <= Date.now()) blocking = "data già passata";
+  const occupied: string[] = [];
+  const blocking = start <= Date.now() ? "data già passata" : null;
+  let booked = false;
   if (data) {
     const hit = (a: { start: string; end: string }) => Date.parse(a.start) < end && start < Date.parse(a.end);
-    const booked = data.bookings.find((b) => b.id !== skipId && hit(b));
-    if (booked) blocking = `c'è già la prenotazione rif. ${booked.ref}`;
-    if (data.busy.some(hit)) warnings.push("impegno nel tuo calendario");
+    const others = data.bookings.filter((b) => b.id !== skipId && hit(b));
+    booked = others.length > 0;
+    others.forEach((b) => occupied.push(`c'è già la prenotazione rif. ${b.ref}`));
+    if (data.busy.some(hit)) occupied.push("impegno nel tuo calendario");
     const block = data.blocks.find(hit);
-    if (block) warnings.push(`periodo bloccato${block.label ? ` (${block.label})` : ""}`);
+    if (block) occupied.push(`periodo bloccato${block.label ? ` (${block.label})` : ""}`);
     const r = rome(start);
     const holiday = closedHoliday(r.y, r.m, r.d, data.settings.closed_holidays ?? [], data.settings.patron_day);
     if (holiday) warnings.push(`festivo: ${holiday}`);
@@ -90,7 +96,7 @@ function check(start: number, minutes: number, data: CalendarData | null, skipId
     );
     if (!inHours && !holiday) warnings.push("fuori dagli orari di lavoro");
   }
-  return { start, blocking, warnings };
+  return { start, blocking, occupied, booked, warnings };
 }
 
 export default function Scheduler({
@@ -119,7 +125,7 @@ export default function Scheduler({
     return { day: { y: r.y, m: r.m, d: r.d }, time: "09:00" };
   }, [moving, suggestFrom]);
   const [patient, setPatient] = useState({ name: "", surname: "", email: "", phone: "" });
-  const [free, setFree] = useState(false);
+  const [transfer, setTransfer] = useState(false);
 
   const [week, setWeek] = useState<YMD>(() => mondayOf(initial.day));
   const [weekData, setWeekData] = useState<CalendarData | null>(null);
@@ -130,6 +136,9 @@ export default function Scheduler({
   const [cadence, setCadence] = useState<Cadence>(0);
   const [count, setCount] = useState(6);
   const [seriesData, setSeriesData] = useState<CalendarData | null>(null);
+  const [seriesError, setSeriesError] = useState(false);
+  const [reload, setReload] = useState(0); // rilegge il calendario dopo un conflitto
+  const [asking, setAsking] = useState(false); // popup "orario già occupato"
   const [excluded, setExcluded] = useState<Set<number>>(new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -148,7 +157,7 @@ export default function Scheduler({
     return () => {
       alive = false;
     };
-  }, [api, week]);
+  }, [api, week, reload]);
 
   const minutes = weekData?.settings.session_minutes ?? seriesData?.settings.session_minutes ?? 50;
 
@@ -168,29 +177,41 @@ export default function Scheduler({
   useEffect(() => {
     if (!starts.length) return;
     let alive = true;
+    setSeriesData(null);
+    setSeriesError(false);
     const from = starts[0] - DAY;
     const to = starts[starts.length - 1] + DAY;
     const timer = setTimeout(() => {
       api
         .calendar(new Date(from).toISOString(), new Date(to).toISOString())
         .then((d) => alive && setSeriesData(d))
-        .catch(() => alive && setSeriesData(null));
+        .catch(() => alive && setSeriesError(true));
     }, 250);
     return () => {
       alive = false;
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, seriesKey]);
+  }, [api, seriesKey, reload]);
 
   const occurrences = starts.map((s) => check(s, minutes, seriesData, moving?.id));
-  // Di base si escludono le date con un conflitto; si possono riattivare.
+  // In una serie, di base si escludono le date con un conflitto; si possono
+  // riattivare. Una seduta sola resta sempre scelta: avvisa il popup.
   useEffect(() => {
-    setExcluded(new Set(occurrences.filter((o) => o.blocking || o.warnings.some((w) => !w.startsWith("fuori"))).map((o) => o.start)));
+    setExcluded(
+      new Set(
+        occurrences.length === 1
+          ? []
+          : occurrences
+              .filter((o) => o.occupied.length || o.warnings.some((w) => !w.startsWith("fuori")))
+              .map((o) => o.start),
+      ),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seriesKey, seriesData, cadence]);
 
   const chosen = occurrences.filter((o) => !o.blocking && !excluded.has(o.start));
+  const conflicts = chosen.filter((o) => o.occupied.length > 0);
 
   const patientErrors = creating
     ? [
@@ -202,11 +223,19 @@ export default function Scheduler({
     : [];
   const [showPatientErrors, setShowPatientErrors] = useState(false);
 
-  const save = async () => {
+  // Orario occupato (o calendario non leggibile): prima il popup, poi si salva.
+  const submit = () => {
     if (patientErrors.length) {
       setShowPatientErrors(true);
       return;
     }
+    if (conflicts.length || seriesError) setAsking(true);
+    else void save();
+  };
+
+  const save = async () => {
+    setAsking(false);
+    const allowOverlap = chosen.some((o) => o.booked);
     setSaving(true);
     setError("");
     const iso = chosen.map((o) => new Date(o.start).toISOString());
@@ -217,23 +246,25 @@ export default function Scheduler({
           email: patient.email.trim(),
           phone: patient.phone.trim(),
           mode,
-          free: mode === "online" && free,
+          transfer,
           start: iso[0],
+          allow_overlap: allowOverlap,
         })
       : moving
-        ? await api.move(moving.id, iso[0])
-        : await api.schedule(booking!.id, mode, iso);
+        ? await api.move(moving.id, iso[0], allowOverlap)
+        : await api.schedule(booking!.id, mode, iso, allowOverlap);
     setSaving(false);
     if (result.code) {
+      if (result.code === "slot_taken") setReload((n) => n + 1);
       setError(
         result.code === "slot_taken"
           ? "Uno degli orari è stato occupato nel frattempo. Controlla il calendario e riprova."
           : result.code === "wrong_status"
             ? "La prenotazione è cambiata nel frattempo: chiudi e riapri."
             : result.code === "too_late_to_pay"
-              ? "Con il nuovo orario non resta tempo per il pagamento: scegli un giorno più avanti oppure conferma la seduta come gratuita."
+              ? "Con questo orario non resta tempo per il bonifico: scegli un giorno più avanti oppure conferma senza bonifico."
               : result.code === "payment_not_configured"
-                ? "Per le sedute online a pagamento servono prezzo e coordinate nel tab «Pagamento e disdetta». In alternativa segna la seduta come gratuita."
+                ? "Per chiedere il bonifico servono prezzo e coordinate nel tab «Pagamento e disdetta». In alternativa scegli «Conferma subito»."
                 : result.code === "invalid"
                   ? "Controlla i dati del paziente."
                   : "Non è stato possibile salvare. Riprova.",
@@ -242,7 +273,7 @@ export default function Scheduler({
     }
     if (creating) {
       onDone(
-        mode === "online" && !free
+        transfer
           ? "Appuntamento creato: è in «In attesa di bonifico». Invia le coordinate al paziente."
           : "Appuntamento creato e confermato. Usa «Scrivi la conferma» per avvisare il paziente.",
       );
@@ -277,7 +308,8 @@ export default function Scheduler({
           </h3>
           <p className="text-xs text-stone-600">
             {booking ? `${booking.name} ${booking.surname} · ` : moving ? `${moving.name} ${moving.surname} · ` : ""}
-            Scegli una fascia libera nel calendario oppure scrivi giorno e ora a mano.
+            Clicca un orario nel calendario oppure scrivi giorno e ora a mano. Se è già occupato ti avviso prima di
+            salvare.
           </p>
         </div>
         <button onClick={onClose} className="p-1 text-stone-500 hover:text-stone-800" aria-label="Chiudi">
@@ -375,19 +407,21 @@ export default function Scheduler({
                 Online
               </button>
             </div>
-            {mode === "online" && !creating && (
-              <p className="text-xs text-stone-500 mt-1">
-                Alla conferma di ogni seduta online partirà la richiesta di pagamento, come per il primo colloquio.
-              </p>
-            )}
-            {mode === "online" && creating && (
-              <label className="mt-2 flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={free} onChange={(e) => setFree(e.target.checked)} />
-                Seduta gratuita (casi straordinari)
-                {!free && <span className="text-xs text-stone-500">· altrimenti andrà in «In attesa di bonifico»</span>}
-              </label>
-            )}
           </div>
+
+          {creating && (
+            <div>
+              <p className="text-sm text-stone-600 mb-1">Conferma</p>
+              <div className="flex flex-wrap gap-2">
+                <button className={chip(!transfer)} onClick={() => setTransfer(false)}>
+                  Conferma subito
+                </button>
+                <button className={chip(transfer)} onClick={() => setTransfer(true)}>
+                  Chiedi il bonifico
+                </button>
+              </div>
+            </div>
+          )}
 
           {!creating && (
           <div>
@@ -453,16 +487,20 @@ export default function Scheduler({
                   <span className={off ? "text-stone-400 line-through" : ""}>
                     <span className="first-letter:uppercase inline-block">{longFmt.format(new Date(o.start))}</span>
                   </span>
-                  {(o.blocking || o.warnings.length > 0) && (
+                  {(o.blocking || o.occupied.length > 0 || o.warnings.length > 0) && (
                     <span className={"text-xs mt-0.5 " + (o.blocking ? "text-red-700" : "text-clay-800")}>
-                      {[o.blocking, ...o.warnings].filter(Boolean).join(" · ")}
+                      {[o.blocking, ...o.occupied, ...o.warnings].filter(Boolean).join(" · ")}
                     </span>
                   )}
                 </li>
               );
             })}
           </ul>
-          {!seriesData && <p className="text-xs text-stone-500 mt-1">Controllo il calendario…</p>}
+          {!seriesData && (
+            <p className={"text-xs mt-1 " + (seriesError ? "text-red-700" : "text-stone-500")}>
+              {seriesError ? "Non riesco a controllare se l'orario è occupato." : "Controllo il calendario…"}
+            </p>
+          )}
         </div>
       )}
 
@@ -475,7 +513,7 @@ export default function Scheduler({
         )
       ) : creating ? (
         <p className="text-xs text-stone-600">
-          {mode === "online" && !free
+          {transfer
             ? "L'appuntamento va in «In attesa di bonifico»: da lì invii le coordinate e lo confermi quando arriva il bonifico."
             : "L'appuntamento viene creato già confermato. Dopo potrai fissare le sedute successive."}
         </p>
@@ -495,8 +533,8 @@ export default function Scheduler({
       <div className="flex flex-wrap gap-2">
         <button
           className={primary}
-          disabled={saving || chosen.length === 0}
-          onClick={() => void save()}
+          disabled={saving || chosen.length === 0 || (!seriesData && !seriesError)}
+          onClick={submit}
         >
           {saving ? (
             <Loader2 className="w-4 h-4 animate-spin" />
@@ -514,7 +552,80 @@ export default function Scheduler({
           Annulla
         </button>
       </div>
+
+      {asking && (
+        <OccupiedDialog
+          conflicts={conflicts}
+          unchecked={seriesError}
+          onConfirm={() => void save()}
+          onCancel={() => setAsking(false)}
+        />
+      )}
     </div>
+  );
+}
+
+// Avviso prima di usare un orario già occupato. <dialog> nativo: Esc chiude e il
+// resto della pagina non è raggiungibile finché è aperto.
+function OccupiedDialog({
+  conflicts,
+  unchecked,
+  onConfirm,
+  onCancel,
+}: {
+  conflicts: Occurrence[];
+  unchecked: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault();
+        onCancel();
+      }}
+      aria-labelledby="occupied-title"
+      className="!m-auto w-[min(28rem,calc(100vw-2rem))] rounded-2xl p-5 text-stone-800 shadow-xl backdrop:bg-black/40"
+    >
+      <h3 id="occupied-title" className="font-medium text-lg flex items-center gap-2 mb-2">
+        <AlertTriangle className="w-5 h-5 text-clay-700 shrink-0" />
+        {unchecked ? "Orario non controllato" : conflicts.length > 1 ? "Orari già occupati" : "Orario già occupato"}
+      </h3>
+      {unchecked ? (
+        <p className="text-sm">Non riesco a leggere il calendario: l'orario potrebbe essere già occupato.</p>
+      ) : (
+        <ul className="text-sm space-y-2">
+          {conflicts.map((o) => (
+            <li key={o.start}>
+              <strong className="font-medium block first-letter:uppercase">{longFmt.format(new Date(o.start))}</strong>
+              {o.occupied.join(" · ")}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-sm mt-3">Vuoi usarlo lo stesso?{!unchecked && " Quello che c'è già non viene modificato."}</p>
+      <div className="flex flex-wrap justify-end gap-2 mt-4">
+        <button
+          autoFocus
+          className="px-3 py-1.5 rounded-full text-sm border bg-white border-stone-300 hover:border-sage-400"
+          onClick={onCancel}
+        >
+          Scelgo un altro orario
+        </button>
+        <button
+          className="px-3 py-1.5 rounded-full text-sm border bg-sage-700 border-sage-700 text-white hover:bg-sage-800"
+          onClick={onConfirm}
+        >
+          Sì, usalo lo stesso
+        </button>
+      </div>
+    </dialog>
   );
 }
 
@@ -584,6 +695,20 @@ function WeekGrid({
     return { top: ((top - first) / 30) * ROW, height: Math.max(((bottom - top) / 30) * ROW, 14) };
   };
 
+  // Clic su un punto qualsiasi del giorno (anche occupato): la mezz'ora cliccata.
+  const pickAt = (day: YMD) => (e: MouseEvent<HTMLDivElement>) => {
+    const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
+    const min = Math.min(last - 30, first + Math.floor(y / ROW) * 30);
+    onPick(zonedToUtc(day.y, day.m, day.d, min, TZ));
+  };
+
+  // Due prenotazioni nello stesso orario si mostrano affiancate.
+  const lane = (b: CalendarData["bookings"][number], i: number, list: CalendarData["bookings"]) => {
+    const hit = (x: typeof b) => Date.parse(x.start) < Date.parse(b.end) && Date.parse(b.start) < Date.parse(x.end);
+    if (list.slice(0, i).some(hit)) return { left: "50%" };
+    return list.slice(i + 1).some(hit) ? { right: "50%" } : {};
+  };
+
   const sessionMs = (data?.settings.session_minutes ?? 50) * 60_000;
   const today = rome(Date.now());
 
@@ -602,7 +727,7 @@ function WeekGrid({
       </div>
 
       <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 py-2 text-[11px] text-stone-600 border-b border-stone-100">
-        <Legend className="border border-dashed border-sage-500 bg-sage-50" text="Libero (clicca per scegliere)" />
+        <Legend className="border border-dashed border-sage-500 bg-sage-50" text="Libero" />
         <Legend className="bg-stone-300" text="Occupato nel tuo calendario" />
         <Legend className="bg-stripes border border-stone-300" text="Bloccato" />
         <Legend className="bg-clay-200" text="Prenotazione" />
@@ -647,7 +772,7 @@ function WeekGrid({
                       {WEEKDAYS[wd - 1]} {day.d}
                       {holiday && <span className="block text-[10px] text-clay-800 truncate" title={holiday}>festivo</span>}
                     </div>
-                    <div className="relative" style={{ height }}>
+                    <div className="relative cursor-pointer" style={{ height }} onClick={pickAt(day)}>
                       {Array.from({ length: (last - first) / 30 }, (_, i) => (
                         <div
                           key={i}
@@ -683,23 +808,27 @@ function WeekGrid({
                       })}
                       {data.bookings
                         .filter((b) => b.id !== movingId)
-                        .map((b) => {
+                        .map((b, i, list) => {
                           const pos = place(day, Date.parse(b.start), Date.parse(b.end));
                           return (
                             pos && (
-                              <div
+                              <button
                                 key={b.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onPick(Date.parse(b.start));
+                                }}
                                 className={
-                                  "absolute inset-x-0.5 rounded text-[10px] px-1 overflow-hidden " +
+                                  "absolute inset-x-0.5 rounded text-[10px] px-1 text-left align-top overflow-hidden " +
                                   (b.status === "proposed" || b.status === "pending"
                                     ? "bg-clay-100 border border-dashed border-clay-400 text-clay-900"
                                     : "bg-clay-200 text-clay-900")
                                 }
-                                style={pos}
+                                style={{ ...pos, ...lane(b, i, list) }}
                                 title={b.status === "proposed" ? "Proposta, da confermare" : b.status === "pending" ? "Richiesta da confermare" : "Confermata"}
                               >
                                 rif. {b.ref}
-                              </div>
+                              </button>
                             )
                           );
                         })}
@@ -714,7 +843,10 @@ function WeekGrid({
                             pos && (
                               <button
                                 key={`f${s}`}
-                                onClick={() => onPick(s)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onPick(s);
+                                }}
                                 className="absolute inset-x-0.5 rounded border border-dashed border-sage-500 bg-sage-50 hover:bg-sage-100 text-[10px] text-sage-800 px-1 text-left overflow-hidden"
                                 style={pos}
                               >

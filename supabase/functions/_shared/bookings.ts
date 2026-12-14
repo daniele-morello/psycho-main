@@ -14,12 +14,12 @@ export type BookingRow = {
   calendar_event_id: string | null;
 };
 
-// Titolo neutro: solo modalità, stato del pagamento e codice. Mai il nome.
+// Titolo neutro: solo modalità, stato del bonifico (se richiesto) e codice. Mai il nome.
 export function eventSummary(b: BookingRow): string | null {
-  if (b.status === "confirmed" && b.mode === "online") return `Seduta online – gratuita – rif. ${b.ref}`;
-  if (b.status === "confirmed") return `Seduta in presenza – rif. ${b.ref}`;
-  if (b.status === "awaiting_payment") return `Seduta online – da pagare – rif. ${b.ref}`;
-  if (b.status === "paid") return `Seduta online – pagata – rif. ${b.ref}`;
+  const title = b.mode === "online" ? "Seduta online" : "Seduta in presenza";
+  if (b.status === "confirmed") return `${title} – rif. ${b.ref}`;
+  if (b.status === "awaiting_payment") return `${title} – da pagare – rif. ${b.ref}`;
+  if (b.status === "paid") return `${title} – pagata – rif. ${b.ref}`;
   return null;
 }
 

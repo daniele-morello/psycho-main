@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { CalendarPlus, Clock, Loader2, Mail, Phone, RefreshCw, Repeat } from "lucide-react";
+import { AlertTriangle, CalendarPlus, Clock, Loader2, Mail, Phone, RefreshCw, Repeat } from "lucide-react";
 import { isProposedDue, type Booking, type BookingAction, type PaymentSettings, type RequestsApi } from "@/admin/api";
 import Scheduler from "@/admin/Scheduler";
 import {
@@ -48,7 +48,7 @@ const mailto = (to: string, subject: string, body: string) =>
 const whatTitle = (b: Booking) => (b.first_booking_id ? "Conferma della seduta" : "Conferma del primo colloquio");
 const ourSession = (b: Booking) => (b.first_booking_id ? "la nostra seduta" : "il nostro primo colloquio");
 
-// Richiesta di bonifico anticipato per una seduta online accettata.
+// Richiesta di bonifico anticipato, per qualunque seduta.
 function transferMail(b: Booking, payment: PaymentSettings | null): string {
   const price = b.price_cents ? ` di ${formatEuro(b.price_cents)}` : "";
   const deadline = b.payment_deadline ? ` entro ${deadlineFmt.format(new Date(b.payment_deadline))}` : "";
@@ -58,7 +58,7 @@ function transferMail(b: Booking, payment: PaymentSettings | null): string {
     [
       `Gentile ${b.name},`,
       "",
-      `l'orario di ${when(b.starts_at)} è disponibile per ${ourSession(b)} online.`,
+      `l'orario di ${when(b.starts_at)} è disponibile per ${ourSession(b)} ${modeLabel(b)}.`,
       `Per confermarlo ti chiedo di effettuare un bonifico${price}${deadline} a queste coordinate:`,
       "",
       ...((payment && bankLines(payment, b.ref)) ?? ["(coordinate non impostate)"]),
@@ -83,8 +83,8 @@ function confirmMail(b: Booking, payment: PaymentSettings | null): string {
     [
       `Gentile ${b.name},`,
       "",
-      b.status === "paid"
-        ? `ho ricevuto il bonifico: confermo ${ourSession(b)} online ${when(b.starts_at)}.`
+      b.status === "paid" && b.price_cents
+        ? `ho ricevuto il bonifico: confermo ${ourSession(b)} ${modeLabel(b)} ${when(b.starts_at)}.`
         : `confermo ${ourSession(b)} ${modeLabel(b)} ${when(b.starts_at)}.`,
       b.payment_waived ? "La seduta è gratuita: non è richiesto alcun pagamento." : "",
       ...video,
@@ -136,10 +136,10 @@ const declineMail = (b: Booking) =>
 
 const ERRORS: Record<string, string> = {
   payment_not_configured:
-    "Per le sedute online mancano prezzo o coordinate per il bonifico: impostali nel tab «Pagamento e disdetta», oppure usa «Conferma gratuita».",
+    "Per chiedere il bonifico mancano prezzo o coordinate: impostali nel tab «Pagamento e disdetta», oppure usa «Conferma».",
   too_late: "L'appuntamento è già passato.",
   too_late_to_pay:
-    "Non c'è più tempo per il bonifico prima della seduta: sposta l'appuntamento più avanti, confermalo come gratuito oppure rifiutalo.",
+    "Non c'è più tempo per il bonifico prima della seduta: sposta l'appuntamento più avanti oppure confermalo senza bonifico.",
   wrong_status: "La prenotazione è cambiata nel frattempo. Ho aggiornato l'elenco.",
   forbidden: "Sessione non valida: esci e rientra.",
 };
@@ -160,7 +160,7 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
   const [planner, setPlanner] = useState<Planner | null>(null);
   const [notice, setNotice] = useState("");
   const [confirmSkip, setConfirmSkip] = useState<{ id: string; series: boolean } | null>(null);
-  const [confirmFree, setConfirmFree] = useState<string | null>(null);
+  const [confirmNoTransfer, setConfirmNoTransfer] = useState<string | null>(null);
   const [confirmPaid, setConfirmPaid] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
@@ -179,11 +179,11 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
     void load();
   }, [load]);
 
-  const act = async (action: BookingAction, b: Booking): Promise<boolean> => {
+  const act = async (action: BookingAction, b: Booking, transfer?: boolean): Promise<boolean> => {
     setBusy(b.id);
     setError("");
     setNotice("");
-    const result = await api.manageBooking(action, b.id);
+    const result = await api.manageBooking(action, b.id, transfer);
     setBusy(null);
     await load();
     onChange();
@@ -237,23 +237,31 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
       />
     );
 
-  // In presenza: conferma subito. Online: accetta l'orario e chiede il bonifico;
-  // la conferma arriva con «Bonifico ricevuto».
-  const confirmButton = (b: Booking) => (
-    <button
-      className={primary}
-      disabled={busy === b.id}
-      onClick={async () => {
-        if (!(await act("confirm", b))) return;
-        if (b.mode === "online") {
-          setNotice("Orario accettato. Ora invia le coordinate per il bonifico dalla sezione «In attesa di bonifico».");
-        } else {
-          setPrompt({ id: b.id, kind: "confirmed" });
-        }
-      }}
-    >
-      {b.mode === "online" ? "Accetta e chiedi il bonifico" : "Conferma"}
-    </button>
+  // Uguale per ogni seduta: si conferma subito oppure si chiede prima il
+  // bonifico; in questo caso la conferma arriva con «Bonifico ricevuto».
+  const confirmButtons = (b: Booking) => (
+    <>
+      <button
+        className={primary}
+        disabled={busy === b.id}
+        onClick={async () => {
+          if (await act("confirm", b, false)) setPrompt({ id: b.id, kind: "confirmed" });
+        }}
+      >
+        Conferma
+      </button>
+      <button
+        className={secondary}
+        disabled={busy === b.id}
+        onClick={async () => {
+          if (await act("confirm", b, true)) {
+            setNotice("Orario accettato. Ora invia le coordinate per il bonifico dalla sezione «In attesa di bonifico».");
+          }
+        }}
+      >
+        Chiedi il bonifico
+      </button>
+    </>
   );
 
   const moveButton = (b: Booking) => (
@@ -269,33 +277,24 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
     </button>
   );
 
-  // Seduta online gratuita: solo per casi straordinari, con conferma esplicita.
-  const freeButton = (b: Booking) =>
-    b.mode === "online" && (
-      <button className={secondary} disabled={busy === b.id} onClick={() => setConfirmFree(b.id)}>
-        Conferma gratuita
-      </button>
-    );
-
-  const freeBox = (b: Booking) => (
+  const noTransferBox = (b: Booking) => (
     <div className="mt-3 rounded-lg border border-clay-200 bg-clay-50 px-3 py-2 text-sm">
       <p className="mb-2">
-        Confermare questa seduta online <strong>senza pagamento</strong>? È pensato per casi straordinari: la persona non
-        dovrà fare il bonifico
-        {b.status === "awaiting_payment" ? " (se le hai già inviato le coordinate, avvisala con la conferma)" : ""}.
+        Confermare l'appuntamento <strong>senza aspettare il bonifico</strong>?
+        {b.link_sent_at ? " Hai già inviato le coordinate: avvisa la persona che il bonifico non serve più." : ""}
       </p>
       <div className="flex gap-2">
         <button
           className={primary}
           disabled={busy === b.id}
           onClick={async () => {
-            setConfirmFree(null);
-            if (await act("waive_payment", b)) setPrompt({ id: b.id, kind: "confirmed" });
+            setConfirmNoTransfer(null);
+            if (await act("confirm", b, false)) setPrompt({ id: b.id, kind: "confirmed" });
           }}
         >
-          Sì, conferma gratuita
+          Sì, conferma
         </button>
-        <button className={secondary} onClick={() => setConfirmFree(null)}>
+        <button className={secondary} onClick={() => setConfirmNoTransfer(null)}>
           No
         </button>
       </div>
@@ -308,6 +307,19 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
     return `serie ${series.findIndex((x) => x.id === b.id) + 1} di ${series.length}`;
   };
 
+  // Altre prenotazioni attive nello stesso orario (scelte dopo l'avviso).
+  const ACTIVE = ["pending", "proposed", "awaiting_payment", "confirmed", "paid"];
+  const sharing = (b: Booking) =>
+    ACTIVE.includes(b.status) && Date.parse(b.ends_at) > now
+      ? rows.filter(
+          (x) =>
+            x.id !== b.id &&
+            ACTIVE.includes(x.status) &&
+            Date.parse(x.starts_at) < Date.parse(b.ends_at) &&
+            Date.parse(b.starts_at) < Date.parse(x.ends_at),
+        )
+      : [];
+
   const card = (b: Booking, extra: ReactNode) => (
     <li key={b.id} className="bg-white rounded-xl border border-stone-200 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2 mb-1">
@@ -316,7 +328,7 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
       </div>
       <p className="text-sm text-stone-700 mb-2">
         {b.name} {b.surname} · {modeLabel(b)}
-        {b.mode === "online" && b.price_cents ? ` · ${formatEuro(b.price_cents)}` : ""}
+        {b.price_cents ? ` · ${formatEuro(b.price_cents)}` : ""}
         {b.payment_waived ? " · gratuita" : ""}
         {b.first_booking_id ? (
           <span className="ml-2 inline-flex items-center gap-1 text-xs text-sage-700">
@@ -337,8 +349,14 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
           </a>
         )}
       </div>
+      {sharing(b).length > 0 && (
+        <p className="text-xs text-clay-800 mb-3 flex items-center gap-1">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Stesso orario di{" "}
+          {sharing(b).map((x) => `rif. ${x.ref}`).join(", ")}
+        </p>
+      )}
       {extra}
-      {confirmFree === b.id && freeBox(b)}
+      {confirmNoTransfer === b.id && noTransferBox(b)}
       {prompt?.id === b.id && prompt.kind === "moved" && (
         <div className="mt-3 rounded-lg border border-sage-200 bg-sage-50 px-3 py-2 text-sm">
           <p className="mb-2">Orario cambiato. Avvisa {b.name} del nuovo orario.</p>
@@ -461,8 +479,7 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
                     </div>
                   ) : (
                     <div className="flex flex-wrap gap-2">
-                      {confirmButton(b)}
-                      {freeButton(b)}
+                      {confirmButtons(b)}
                       {moveButton(b)}
                       <button className={secondary} disabled={busy === b.id} onClick={() => setConfirmDecline(b.id)}>
                         Rifiuta
@@ -526,7 +543,9 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
                       {b.link_sent_at ? "Reinvia le coordinate" : "Invia le coordinate per il bonifico"}
                     </a>
                     {moveButton(b)}
-                    {freeButton(b)}
+                    <button className={secondary} disabled={busy === b.id} onClick={() => setConfirmNoTransfer(b.id)}>
+                      Conferma senza bonifico
+                    </button>
                     <button className={secondary} disabled={busy === b.id} onClick={() => setConfirmCancel(b.id)}>
                       Annulla appuntamento
                     </button>
@@ -645,8 +664,7 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
     return (
       <>
         <div className="flex flex-wrap gap-2">
-          {due && confirmButton(b)}
-          {due && freeButton(b)}
+          {due && confirmButtons(b)}
           {moveButton(b)}
           <button className={secondary} disabled={busy === b.id} onClick={() => setConfirmSkip({ id: b.id, series: false })}>
             Salta questa seduta

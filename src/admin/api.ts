@@ -108,15 +108,16 @@ export type NewBooking = {
   surname: string;
   email: string;
   phone: string;
-  mode: Booking["mode"];
-  free: boolean;
+  mode: Booking["mode"]; // solo una nota: le regole sono uguali per tutte
+  transfer: boolean; // true = si chiede il bonifico, false = confermato subito
   start: string; // ISO
+  allow_overlap: boolean; // orario già occupato, scelto dopo l'avviso
 };
 
 export type BookingAction =
   | "confirm"
   | "mark_paid"
-  | "waive_payment"
+  | "mark_unpaid"
   | "decline"
   | "cancel"
   | "cancel_series"
@@ -129,6 +130,19 @@ export const PROPOSED_NOTICE_DAYS = 7;
 
 export const isProposedDue = (b: Booking, now = Date.now()) =>
   b.status === "proposed" && Date.parse(b.starts_at) - now <= PROPOSED_NOTICE_DAYS * 86_400_000;
+
+// Scadenza superata: stesse condizioni di expire_bookings() nel database.
+export const isOverdue = (b: Booking, now = Date.now()) => {
+  const limit =
+    b.status === "pending"
+      ? b.confirm_deadline
+      : b.status === "proposed"
+        ? b.starts_at
+        : b.status === "awaiting_payment"
+          ? b.payment_deadline
+          : null;
+  return limit !== null && Date.parse(limit) <= now;
+};
 
 // Cose da fare dell'area riservata (contatore e barra "Da fare").
 export function bookingTodo(list: Booking[], now = Date.now()) {
@@ -160,6 +174,8 @@ const BOOKING_COLUMNS =
   "id,ref,created_at,starts_at,ends_at,mode,status,name,surname,email,phone,confirm_deadline,payment_deadline,price_cents,pay_token,link_sent_at,paid_at,first_booking_id,series_id,payment_waived,created_by_admin," +
   "first:bookings!bookings_first_booking_id_fkey(name,surname,email,phone)";
 
+const PAGE = 500;
+
 type BookingRowWithFirst = Booking & {
   first: Pick<Booking, "name" | "surname" | "email" | "phone"> | null;
 };
@@ -188,10 +204,11 @@ export type RequestsApi = {
   getPayment(): Promise<PaymentSettings>;
   savePayment(p: PaymentSettings): Promise<void>;
   listBookings(): Promise<Booking[]>;
-  manageBooking(action: BookingAction, id: string): Promise<{ code?: string }>;
+  // transfer vale solo per "confirm": true = prima si chiede il bonifico.
+  manageBooking(action: BookingAction, id: string, transfer?: boolean): Promise<{ code?: string }>;
   calendar(from: string, to: string): Promise<CalendarData>;
-  schedule(id: string, mode: Booking["mode"], starts: string[]): Promise<{ code?: string }>;
-  move(id: string, start: string): Promise<{ code?: string }>;
+  schedule(id: string, mode: Booking["mode"], starts: string[], allowOverlap: boolean): Promise<{ code?: string }>;
+  move(id: string, start: string, allowOverlap: boolean): Promise<{ code?: string }>;
   createBooking(input: NewBooking): Promise<{ code?: string }>;
 };
 
@@ -317,16 +334,31 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       if (error) throw error;
     },
     async listBookings() {
-      const { data, error } = await client
-        .from("bookings")
-        .select(BOOKING_COLUMNS)
-        .order("starts_at", { ascending: true })
-        .limit(500);
-      if (error) throw error;
-      return ((data ?? []) as unknown as BookingRowWithFirst[]).map(withPatient);
+      const read = async () => {
+        // A pagine: i conteggi dei pazienti servono su tutte le sedute.
+        const all: Booking[] = [];
+        for (;;) {
+          const { data, error } = await client
+            .from("bookings")
+            .select(BOOKING_COLUMNS)
+            .order("starts_at", { ascending: true })
+            .order("id", { ascending: true })
+            .range(all.length, all.length + PAGE - 1);
+          if (error) throw error;
+          const page = ((data ?? []) as unknown as BookingRowWithFirst[]).map(withPatient);
+          all.push(...page);
+          if (page.length < PAGE) return all;
+        }
+      };
+      const list = await read();
+      if (!list.some((b) => isOverdue(b))) return list;
+      // Scadenze superate: si liberano gli orari e si rilegge. Se non riesce,
+      // l'elenco si mostra comunque.
+      const { code } = await invokeManage(client, { action: "expire" });
+      return code ? list : read();
     },
-    async manageBooking(action, id) {
-      const { code } = await invokeManage(client, { action, id });
+    async manageBooking(action, id, transfer) {
+      const { code } = await invokeManage(client, { action, id, transfer });
       return { code };
     },
     async calendar(from, to) {
@@ -334,12 +366,12 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       if (code) throw new Error(code);
       return data as CalendarData;
     },
-    async schedule(id, mode, starts) {
-      const { code } = await invokeManage(client, { action: "schedule", id, mode, starts });
+    async schedule(id, mode, starts, allowOverlap) {
+      const { code } = await invokeManage(client, { action: "schedule", id, mode, starts, allow_overlap: allowOverlap });
       return { code };
     },
-    async move(id, start) {
-      const { code } = await invokeManage(client, { action: "move", id, start });
+    async move(id, start, allowOverlap) {
+      const { code } = await invokeManage(client, { action: "move", id, start, allow_overlap: allowOverlap });
       return { code };
     },
     async createBooking(input) {
@@ -475,6 +507,19 @@ export function demoApi(): RequestsApi {
       id: "b5", ref: "E81F3A", status: "proposed", mode: "in_presenza", name: "Esempio", surname: "Sette", starts_at: at(5, 9),
       confirm_deadline: null, first_booking_id: "b4", series_id: "s1",
     }),
+    // Paziente con sedute già svolte, per la scheda Pazienti.
+    demoBooking({
+      id: "b7", ref: "4B19D0", status: "paid", mode: "in_presenza", name: "Esempio", surname: "Otto", starts_at: at(-21, 10),
+      paid_at: at(-21, 11), created_by_admin: true,
+    }),
+    demoBooking({
+      id: "b8", ref: "5C20E1", status: "paid", mode: "in_presenza", name: "Esempio", surname: "Otto", starts_at: at(-14, 10),
+      paid_at: at(-14, 11), first_booking_id: "b7",
+    }),
+    demoBooking({
+      id: "b9", ref: "6D31F2", status: "confirmed", mode: "online", name: "Esempio", surname: "Otto", starts_at: at(-7, 10),
+      first_booking_id: "b7",
+    }),
     demoBooking({
       id: "b6", ref: "07BD52", status: "proposed", mode: "in_presenza", name: "Esempio", surname: "Sette", starts_at: at(12, 9),
       confirm_deadline: null, first_booking_id: "b4", series_id: "s1",
@@ -482,6 +527,7 @@ export function demoApi(): RequestsApi {
   ];
   return {
     async listBookings() {
+      bookings = bookings.map((b) => (isOverdue(b) ? { ...b, status: "expired" } : b));
       return bookings.map((b) => ({ ...b }));
     },
     async calendar(from, to) {
@@ -518,12 +564,12 @@ export function demoApi(): RequestsApi {
           .map((b) => ({ id: b.id, ref: b.ref, start: b.starts_at, end: b.ends_at, status: b.status, mode: b.mode })),
       };
     },
-    async schedule(id, mode, starts) {
+    async schedule(id, mode, starts, allowOverlap) {
       const b = bookings.find((x) => x.id === id);
       if (!b) return { code: "not_found" };
       const root = bookings.find((x) => x.id === (b.first_booking_id ?? b.id)) ?? b;
       const length = settings.session_minutes * 60_000;
-      if (starts.some((s) => overlaps(Date.parse(s), Date.parse(s) + length))) return { code: "slot_taken" };
+      if (!allowOverlap && starts.some((s) => overlaps(Date.parse(s), Date.parse(s) + length))) return { code: "slot_taken" };
       const series = starts.length > 1 ? crypto.randomUUID() : null;
       bookings = [
         ...bookings,
@@ -549,14 +595,13 @@ export function demoApi(): RequestsApi {
     async createBooking(input) {
       const start = Date.parse(input.start);
       const length = settings.session_minutes * 60_000;
-      if (overlaps(start, start + length)) return { code: "slot_taken" };
-      const online = input.mode === "online";
+      if (!input.allow_overlap && overlaps(start, start + length)) return { code: "slot_taken" };
       bookings = [
         ...bookings,
         demoBooking({
           id: crypto.randomUUID(),
           ref: Math.random().toString(16).slice(2, 8).toUpperCase(),
-          status: online && !input.free ? "awaiting_payment" : "confirmed",
+          status: input.transfer ? "awaiting_payment" : "confirmed",
           mode: input.mode,
           name: input.name,
           surname: input.surname,
@@ -566,25 +611,24 @@ export function demoApi(): RequestsApi {
           ends_at: new Date(start + length).toISOString(),
           confirm_deadline: null,
           created_by_admin: true,
-          payment_waived: online && input.free,
-          price_cents: online && !input.free ? payment.online_price_cents : null,
-          payment_deadline: online && !input.free ? new Date(Date.now() + payment.payment_window_hours * 3_600_000).toISOString() : null,
+          price_cents: input.transfer ? payment.online_price_cents : null,
+          payment_deadline: input.transfer ? new Date(Date.now() + payment.payment_window_hours * 3_600_000).toISOString() : null,
         }),
       ];
       return {};
     },
-    async move(id, start) {
+    async move(id, start, allowOverlap) {
       const b = bookings.find((x) => x.id === id);
       if (!b || !ACTIVE.includes(b.status)) return { code: "wrong_status" };
       const length = Date.parse(b.ends_at) - Date.parse(b.starts_at);
       const s = Date.parse(start);
-      if (overlaps(s, s + length, id)) return { code: "slot_taken" };
+      if (!allowOverlap && overlaps(s, s + length, id)) return { code: "slot_taken" };
       bookings = bookings.map((x) =>
         x.id === id ? { ...x, starts_at: new Date(s).toISOString(), ends_at: new Date(s + length).toISOString() } : x,
       );
       return {};
     },
-    async manageBooking(action, id) {
+    async manageBooking(action, id, transfer) {
       const b = bookings.find((x) => x.id === id);
       if (!b) return { code: "not_found" };
       if (action === "delete") {
@@ -600,14 +644,15 @@ export function demoApi(): RequestsApi {
         return {};
       }
       const patch: Partial<Booking> =
-        action === "waive_payment"
-          ? { status: "confirmed", payment_waived: true, pay_token: null, payment_deadline: null, price_cents: null }
-        : action === "mark_paid"
-          ? b.status === "awaiting_payment" ? { status: "paid", paid_at: new Date().toISOString() } : {}
+        action === "mark_paid"
+          ? b.status === "awaiting_payment" || b.status === "confirmed"
+            ? { status: "paid", paid_at: new Date().toISOString() }
+            : {}
+        : action === "mark_unpaid" ? { status: "confirmed", paid_at: null }
         : action === "decline" ? { status: "declined" }
         : action === "cancel" ? { status: "cancelled" }
         : action === "link_sent" ? { link_sent_at: new Date().toISOString() }
-        : b.mode === "in_presenza" ? { status: "confirmed" }
+        : !transfer ? { status: "confirmed", payment_deadline: null, price_cents: null }
         : {
           status: "awaiting_payment",
           price_cents: payment.online_price_cents,

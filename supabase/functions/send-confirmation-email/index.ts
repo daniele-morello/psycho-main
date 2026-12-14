@@ -25,9 +25,10 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 // Versione attuale dell'informativa. Durante il passaggio è accettata anche la
 // precedente, così il sito già pubblicato continua a funzionare finché non arriva
 // il push. Con la richiesta si salva la versione che la persona ha visto davvero.
-// Togliere "2026-11-24" circa un giorno dopo che il nuovo sito è online.
-const PRIVACY_VERSION = "2026-12-03";
-const ACCEPTED_PRIVACY_VERSIONS = [PRIVACY_VERSION, "2026-11-24"];
+// Togliere "2026-12-03" circa un giorno dopo che il nuovo sito è online; con
+// quella versione il modulo mandava ancora l'orario preferito (preferred_time).
+const PRIVACY_VERSION = "2026-12-14";
+const ACCEPTED_PRIVACY_VERSIONS = [PRIVACY_VERSION, "2026-12-03"];
 const IDEMPOTENCY_CONSTRAINT = "contact_requests_idempotency_key_key";
 const RATE_LIMIT_PER_HOUR = 5;
 const MAX_BODY_BYTES = 20_000;
@@ -344,7 +345,7 @@ Deno.serve(async (request: Request) => {
   const summaryRows = [
     { label: "Servizio di interesse", value: data.service || "—" },
     { label: "Modalità della consulenza", value: data.consultationMode || "—" },
-    { label: "Orario preferito", value: data.preferredTime || "—" },
+    ...(data.preferredTime ? [{ label: "Orario preferito", value: data.preferredTime }] : []),
     { label: "Telefono", value: data.phone || "—" },
   ];
   const confirmationHtml = `<!DOCTYPE html>

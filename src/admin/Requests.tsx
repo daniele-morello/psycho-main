@@ -304,8 +304,13 @@ export default function Requests({ api }: { api: RequestsApi }) {
                 <dd>{selected.service ?? "—"}</dd>
                 <dt className="text-stone-500">Modalità</dt>
                 <dd>{selected.consultation_mode ?? "—"}</dd>
-                <dt className="text-stone-500">Orario preferito</dt>
-                <dd>{selected.preferred_time || "—"}</dd>
+                {/* Campo tolto dal modulo il 14/12/2026: resta solo nelle richieste precedenti. */}
+                {selected.preferred_time && (
+                  <>
+                    <dt className="text-stone-500">Orario preferito</dt>
+                    <dd>{selected.preferred_time}</dd>
+                  </>
+                )}
               </dl>
 
               <h3 className="text-sm font-medium text-stone-700 mb-2">Messaggio</h3>

@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
-import type { Booking, CalendarData, RequestsApi } from "@/admin/api";
+import type { Booking, CalendarData, PaymentSettings, RequestsApi } from "@/admin/api";
+import { mainRoot, type Patient } from "@/admin/patientList";
+import { checkTransfer, transferDraft, type TransferDraft } from "@/admin/transfer";
+import TransferFields from "@/admin/TransferFields";
 import { computeSlots, zonedToUtc } from "../../supabase/functions/_shared/slots";
 import { closedHoliday } from "../../supabase/functions/_shared/holidays";
 import { emailError, personNameError, phoneError } from "@/lib/validation";
@@ -63,6 +66,10 @@ const longFmt = new Intl.DateTimeFormat("it-IT", {
 });
 const monthFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, month: "long", year: "numeric" });
 
+const MAX_MATCHES = 6;
+const sameName = (a: Patient, b: Patient) =>
+  `${a.name} ${a.surname}`.trim().toLowerCase() === `${b.name} ${b.surname}`.trim().toLowerCase();
+
 type Cadence = 0 | 1 | 2 | 4; // settimane tra una seduta e l'altra (0 = solo una)
 
 type Occurrence = {
@@ -104,6 +111,8 @@ export default function Scheduler({
   booking,
   moving,
   suggestFrom,
+  patients = [],
+  payment = null,
   onDone,
   onClose,
 }: {
@@ -111,6 +120,8 @@ export default function Scheduler({
   booking?: Booking; // una prenotazione del paziente; assente = nuovo appuntamento
   moving?: Booking; // se presente: si sposta questa seduta proposta
   suggestFrom?: string; // ISO: si propone la stessa ora una settimana dopo
+  patients?: Patient[]; // già in elenco, per compilare i dati con un clic
+  payment?: PaymentSettings | null; // coordinate e prezzo di partenza del bonifico
   onDone: (message: string) => void;
   onClose: () => void;
 }) {
@@ -125,7 +136,25 @@ export default function Scheduler({
     return { day: { y: r.y, m: r.m, d: r.d }, time: "09:00" };
   }, [moving, suggestFrom]);
   const [patient, setPatient] = useState({ name: "", surname: "", email: "", phone: "" });
+  const [linked, setLinked] = useState<Patient | null>(null); // paziente già in elenco
+  const matches = linked
+    ? []
+    : patients.filter(
+        (p) =>
+          p.name.toLowerCase().includes(patient.name.trim().toLowerCase()) &&
+          p.surname.toLowerCase().includes(patient.surname.trim().toLowerCase()),
+      );
+  const link = (p: Patient | null) => {
+    setLinked(p);
+    setPatient({ name: p?.name ?? "", surname: p?.surname ?? "", email: p?.email ?? "", phone: p?.phone ?? "" });
+  };
   const [transfer, setTransfer] = useState(false);
+  const [transferEdit, setTransferEdit] = useState<TransferDraft | null>(null); // null = non modificato
+  const transferValue = transferEdit ?? transferDraft(payment);
+  const transferCheck = checkTransfer(transferValue);
+  // Nome mostrato sull'orario scelto: solo a schermo, finché non si salva.
+  const person = moving ?? booking ?? patient;
+  const selectedLabel = `${person.name} ${person.surname}`.trim();
 
   const [week, setWeek] = useState<YMD>(() => mondayOf(initial.day));
   const [weekData, setWeekData] = useState<CalendarData | null>(null);
@@ -213,14 +242,21 @@ export default function Scheduler({
   const chosen = occurrences.filter((o) => !o.blocking && !excluded.has(o.start));
   const conflicts = chosen.filter((o) => o.occupied.length > 0);
 
+  // L'email serve per le sedute online (link della videochiamata). In presenza è
+  // facoltativa: si controlla solo se è stata scritta.
+  const askEmail = !creating && !moving && !booking?.email && mode === "online";
+  const emailIssue = mode === "online" || patient.email.trim() ? emailError(patient.email) : "";
   const patientErrors = creating
     ? [
         personNameError(patient.name, "nome"),
         personNameError(patient.surname, "cognome"),
-        emailError(patient.email),
+        emailIssue,
         phoneError(patient.phone),
+        ...(transfer ? transferCheck.errors : []),
       ].filter(Boolean)
-    : [];
+    : askEmail && emailIssue
+      ? [emailIssue]
+      : [];
   const [showPatientErrors, setShowPatientErrors] = useState(false);
 
   // Orario occupato (o calendario non leggibile): prima il popup, poi si salva.
@@ -249,10 +285,14 @@ export default function Scheduler({
           transfer,
           start: iso[0],
           allow_overlap: allowOverlap,
+          transfer_details: transfer ? transferCheck.details : undefined,
+          patient_ids: linked
+            ? [mainRoot(linked), ...linked.roots.filter((id) => id !== mainRoot(linked))]
+            : undefined,
         })
       : moving
         ? await api.move(moving.id, iso[0], allowOverlap)
-        : await api.schedule(booking!.id, mode, iso, allowOverlap);
+        : await api.schedule(booking!.id, mode, iso, allowOverlap, askEmail ? patient.email.trim() : undefined);
     setSaving(false);
     if (result.code) {
       if (result.code === "slot_taken") setReload((n) => n + 1);
@@ -264,7 +304,9 @@ export default function Scheduler({
             : result.code === "too_late_to_pay"
               ? "Con questo orario non resta tempo per il bonifico: scegli un giorno più avanti oppure conferma senza bonifico."
               : result.code === "payment_not_configured"
-                ? "Per chiedere il bonifico servono prezzo e coordinate nel tab «Pagamento e disdetta». In alternativa scegli «Conferma subito»."
+                ? "Per chiedere il bonifico servono prezzo, intestatario e IBAN. In alternativa scegli «Conferma subito»."
+                : result.code === "email_required"
+                  ? "Per una seduta online serve l'email del paziente."
                 : result.code === "invalid"
                   ? "Controlla i dati del paziente."
                   : "Non è stato possibile salvare. Riprova.",
@@ -323,33 +365,61 @@ export default function Scheduler({
           <div className="grid sm:grid-cols-2 gap-3">
             {(
               [
-                ["name", "Nome", "text", "off"],
-                ["surname", "Cognome", "text", "off"],
-                ["email", "Email", "email", "off"],
-                ["phone", "Telefono (facoltativo)", "tel", "off"],
+                ["name", "Nome", "text", true],
+                ["surname", "Cognome", "text", true],
+                ["email", "Email", "email", mode === "online"],
+                ["phone", "Telefono", "tel", false],
               ] as const
-            ).map(([key, label, type, auto]) => (
+            ).map(([key, label, type, required]) => (
               <label key={key} className="text-sm">
-                <span className="block text-stone-600 mb-1">{label}</span>
+                <span className="block text-stone-600 mb-1">
+                  {label} {required ? "*" : key === "email" ? "(facoltativa)" : "(facoltativo)"}
+                </span>
                 <input
                   type={type}
-                  autoComplete={auto}
+                  autoComplete="off"
+                  aria-required={required}
+                  readOnly={!!linked && (key === "name" || key === "surname")}
                   value={patient[key]}
                   onChange={(e) => setPatient((p) => ({ ...p, [key]: e.target.value }))}
-                  className="w-full rounded-lg border border-stone-300 px-3 py-2 bg-white"
+                  className="w-full rounded-lg border border-stone-300 px-3 py-2 bg-white read-only:bg-stone-100"
                 />
               </label>
             ))}
           </div>
-          {showPatientErrors && patientErrors.length > 0 && (
-            <ul role="alert" className="text-xs text-red-700 space-y-0.5">
-              {patientErrors.map((e) => (
-                <li key={e}>{e}</li>
-              ))}
-            </ul>
+          {linked ? (
+            <p className="text-sm text-sage-800 bg-sage-50 border border-sage-200 rounded-lg px-3 py-2">
+              Paziente già in elenco: l'appuntamento si aggiunge alla sua scheda. Se cambi email o telefono, si aggiornano
+              anche lì.{" "}
+              <button type="button" onClick={() => link(null)} className="underline underline-offset-2">
+                Scegli un'altra persona
+              </button>
+            </p>
+          ) : (
+            matches.length > 0 && (
+              <div>
+                <p className="text-xs text-stone-600 mb-1">Già in elenco: clicca sul nome per compilare i dati.</p>
+                <div className="flex flex-wrap gap-2">
+                  {matches.slice(0, MAX_MATCHES).map((p) => (
+                    <button key={p.key} type="button" className={secondary} onClick={() => link(p)}>
+                      {p.name} {p.surname}
+                      {/* Stesso nome: un contatto per distinguerli. */}
+                      {patients.some((x) => x !== p && sameName(x, p)) && (
+                        <span className="text-stone-500"> · {p.email ?? p.phone ?? "nessun contatto"}</span>
+                      )}
+                    </button>
+                  ))}
+                  {matches.length > MAX_MATCHES && (
+                    <span className="self-center text-xs text-stone-500">
+                      e altri {matches.length - MAX_MATCHES}: scrivi il nome per cercarli
+                    </span>
+                  )}
+                </div>
+              </div>
+            )
           )}
           <p className="text-xs text-stone-500">
-            Solo i dati per contattare il paziente: niente note o motivi della richiesta.
+            * Obbligatorio. L'email serve solo per gli appuntamenti online. Niente note o motivi della richiesta.
           </p>
         </div>
       )}
@@ -359,6 +429,7 @@ export default function Scheduler({
         data={weekData}
         error={weekError}
         selected={starts}
+        selectedLabel={selectedLabel}
         movingId={moving?.id}
         onPrev={() => setWeek((w) => addDays(w, -7))}
         onNext={() => setWeek((w) => addDays(w, 7))}
@@ -409,6 +480,23 @@ export default function Scheduler({
             </div>
           </div>
 
+          {askEmail && (
+            <label className="block text-sm">
+              <span className="block text-stone-600 mb-1">Email del paziente *</span>
+              <input
+                type="email"
+                autoComplete="off"
+                aria-required
+                value={patient.email}
+                onChange={(e) => setPatient((p) => ({ ...p, email: e.target.value }))}
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 bg-white"
+              />
+              <span className="block text-xs text-stone-500 mt-1">
+                Serve per la seduta online e non è ancora nella sua scheda: verrà aggiunta.
+              </span>
+            </label>
+          )}
+
           {creating && (
             <div>
               <p className="text-sm text-stone-600 mb-1">Conferma</p>
@@ -420,6 +508,11 @@ export default function Scheduler({
                   Chiedi il bonifico
                 </button>
               </div>
+              {transfer && (
+                <div className="mt-3">
+                  <TransferFields value={transferValue} onChange={setTransferEdit} />
+                </div>
+              )}
             </div>
           )}
 
@@ -530,6 +623,14 @@ export default function Scheduler({
         </p>
       )}
 
+      {showPatientErrors && patientErrors.length > 0 && (
+        <ul role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 space-y-0.5">
+          {patientErrors.map((e) => (
+            <li key={e}>{e}</li>
+          ))}
+        </ul>
+      )}
+
       <div className="flex flex-wrap gap-2">
         <button
           className={primary}
@@ -634,6 +735,7 @@ function WeekGrid({
   data,
   error,
   selected,
+  selectedLabel,
   movingId,
   onPrev,
   onNext,
@@ -643,6 +745,7 @@ function WeekGrid({
   data: CalendarData | null;
   error: string;
   selected: number[];
+  selectedLabel: string; // vuoto finché non si scrive il nome
   movingId?: string;
   onPrev: () => void;
   onNext: () => void;
@@ -861,10 +964,10 @@ function WeekGrid({
                           pos && (
                             <div
                               key={`s${s}`}
-                              className="absolute inset-x-0.5 rounded bg-sage-700 text-white text-[10px] px-1 overflow-hidden pointer-events-none shadow"
+                              className="absolute inset-x-0.5 rounded bg-sage-700 text-white text-[10px] leading-tight px-1 py-0.5 break-words overflow-hidden pointer-events-none shadow"
                               style={pos}
                             >
-                              {hhmm(rome(s).minutes)} scelta
+                              {hhmm(rome(s).minutes)} {selectedLabel || <em>Nome Cognome</em>}
                             </div>
                           )
                         );

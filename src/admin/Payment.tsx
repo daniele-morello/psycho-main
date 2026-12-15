@@ -2,6 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import type { PaymentSettings, RequestsApi } from "@/admin/api";
 import {
+  HOLDER_ERROR,
+  holderInvalid,
+  IBAN_ERROR,
+  ibanValid,
+  normalizeIban,
+  parsePrice,
+  PRICE_ERROR,
+  priceOutOfRange,
+  priceText,
+} from "@/admin/transfer";
+import {
   bankLines,
   cancellationText,
   formatEuro,
@@ -10,19 +21,6 @@ import {
   videoInstructionsText,
 } from "@/lib/paymentText";
 
-// IBAN senza spazi e maiuscolo; controllo di formato e cifre di controllo (mod 97).
-const normalizeIban = (s: string) => s.replace(/\s+/g, "").toUpperCase();
-function ibanValid(iban: string): boolean {
-  if (!/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban)) return false;
-  const moved = iban.slice(4) + iban.slice(0, 4);
-  let rest = 0;
-  for (const ch of moved) {
-    const n = /[A-Z]/.test(ch) ? String(ch.charCodeAt(0) - 55) : ch;
-    for (const digit of n) rest = (rest * 10 + Number(digit)) % 97;
-  }
-  return rest === 1;
-}
-
 const inputClass =
   "px-3 py-2 rounded-lg border border-stone-300 bg-white text-stone-800 focus:outline-none focus:border-sage-500 focus:ring-2 focus:ring-sage-200";
 
@@ -30,16 +28,8 @@ type Draft = Omit<PaymentSettings, "online_price_cents"> & { price: string };
 
 const toDraft = (p: PaymentSettings): Draft => ({
   ...p,
-  price: p.online_price_cents === null ? "" : (p.online_price_cents / 100).toFixed(2).replace(".", ","),
+  price: priceText(p.online_price_cents),
 });
-
-// "70", "70,5", "70,50" o "70.50" -> centesimi; null se vuoto; NaN se non valido.
-function parsePrice(text: string): number | null {
-  const t = text.trim().replace(/\s|€/g, "").replace(",", ".");
-  if (!t) return null;
-  if (!/^\d{1,4}(\.\d{1,2})?$/.test(t)) return Number.NaN;
-  return Math.round(Number(t) * 100);
-}
 
 const HOURS = {
   payment_window_hours: { min: 1, max: 336, label: "Tempo per fare il bonifico dalla richiesta (ore)" },
@@ -72,13 +62,11 @@ export default function Payment({ api }: { api: RequestsApi }) {
   const errors = useMemo(() => {
     if (!draft) return [];
     const e: string[] = [];
-    if (Number.isNaN(cents) || (cents !== null && (cents < 100 || cents > 100000))) {
-      e.push("Prezzo: scrivi un importo tra 1 e 1000 euro, ad esempio 70 o 70,50.");
-    }
+    if (cents !== null && priceOutOfRange(cents)) e.push(PRICE_ERROR);
     const iban = normalizeIban(draft.bank_iban ?? "");
-    if (iban && !ibanValid(iban)) e.push("IBAN: controlla di averlo scritto per intero e senza errori.");
+    if (iban && !ibanValid(iban)) e.push(IBAN_ERROR);
     const holder = (draft.bank_holder ?? "").trim();
-    if (holder && (holder.length < 2 || holder.length > 100)) e.push("Intestatario: tra 2 e 100 caratteri.");
+    if (holder && holderInvalid(holder)) e.push(HOLDER_ERROR);
     (Object.keys(HOURS) as HoursField[]).forEach((k) => {
       const v = draft[k];
       if (!Number.isInteger(v) || v < HOURS[k].min || v > HOURS[k].max) {
@@ -156,7 +144,7 @@ export default function Payment({ api }: { api: RequestsApi }) {
           <p className={"text-sm mt-2 " + (transferReady ? "text-sage-700" : "text-clay-800")}>
             {transferReady
               ? "Puoi chiedere il bonifico."
-              : "Per chiedere il bonifico servono prezzo, intestatario e IBAN. Finché mancano puoi solo usare «Conferma»."}
+              : "Per chiedere il bonifico servono prezzo, intestatario e IBAN. Finché mancano li dovrai scrivere a ogni richiesta."}
           </p>
         </div>
 
@@ -198,7 +186,7 @@ export default function Payment({ api }: { api: RequestsApi }) {
             className={inputClass + " w-32"}
           />
           <span className="block text-xs text-stone-500 mt-1">
-            Finché il prezzo è vuoto, il bonifico non si può chiedere.
+            Compare già scritto quando chiedi un bonifico, e lì puoi cambiarlo per quella sola richiesta.
           </span>
         </label>
 

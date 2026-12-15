@@ -22,7 +22,7 @@ export const formatIban = (iban: string) => iban.replace(/\s+/g, "").toUpperCase
 export const transferReason = (ref: string) => `Prenotazione rif. ${ref}`;
 
 // Coordinate per il bonifico, una per riga. null se mancano.
-export function bankLines(t: PaymentTerms, ref: string): string[] | null {
+export function bankLines(t: Pick<PaymentTerms, "bank_holder" | "bank_iban">, ref: string): string[] | null {
   if (!t.bank_holder?.trim() || !t.bank_iban?.trim()) return null;
   return [
     `Intestatario: ${t.bank_holder.trim()}`,

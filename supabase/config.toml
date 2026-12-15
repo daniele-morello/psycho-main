@@ -11,3 +11,6 @@ verify_jwt = false
 # prima barriera.
 [functions.manage-booking]
 verify_jwt = true
+
+[functions.reply-request]
+verify_jwt = true

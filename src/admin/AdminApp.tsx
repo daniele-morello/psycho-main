@@ -13,6 +13,7 @@ import { bookingTodo, supabaseApi, type RequestsApi } from "@/admin/api";
 
 const IDLE_LIMIT_MS = 20 * 60 * 1000;
 const MIN_PASSWORD = 12;
+const REFRESH_MS = 2 * 60 * 1000;
 
 // Indirizzo a cui riporta il link dell'email di recupero password.
 const recoveryRedirect = () => `${window.location.origin}${import.meta.env.BASE_URL}admin.html`;
@@ -398,7 +399,8 @@ export function Shell({
 }) {
   type Tab = "bookings" | "patients" | "requests" | "settings" | "blocks" | "availability" | "payment";
   const [tab, setTab] = useState<Tab>("bookings");
-  const [todo, setTodo] = useState({ pending: 0, proposedDue: 0, linkMissing: 0, awaiting: 0 });
+  const [todo, setTodo] = useState({ pending: 0, proposedDue: 0, linkMissing: 0, awaiting: 0, toPay: 0 });
+  const [newRequests, setNewRequests] = useState(0);
 
   // Promemoria sempre visibile: prenotazioni e sedute da confermare, link non inviati.
   const refreshTodo = useCallback(async () => {
@@ -409,14 +411,36 @@ export function Shell({
     }
   }, [api]);
 
-  useEffect(() => {
-    void refreshTodo();
-  }, [refreshTodo]);
+  const refreshRequests = useCallback(async () => {
+    try {
+      setNewRequests(await api.countNew());
+    } catch {
+      /* il tab Richieste mostra l'errore */
+    }
+  }, [api]);
 
-  const tabs: { id: Tab; label: string; badge?: number }[] = [
-    { id: "bookings", label: "Prenotazioni", badge: todo.pending + todo.proposedDue + todo.linkMissing },
-    { id: "patients", label: "Pazienti" },
-    { id: "requests", label: "Richieste" },
+  // I numeretti si aggiornano all'apertura, quando si torna sulla pagina e ogni
+  // due minuti se è in primo piano. Non conta come attività: l'uscita automatica
+  // resta.
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      void refreshTodo();
+      void refreshRequests();
+    };
+    refresh();
+    const timer = window.setInterval(refresh, REFRESH_MS);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [refreshTodo, refreshRequests]);
+
+  const tabs: { id: Tab; label: string; badge?: number; hint?: string }[] = [
+    { id: "bookings", label: "Prenotazioni", badge: todo.pending + todo.proposedDue + todo.linkMissing, hint: "da gestire" },
+    { id: "patients", label: "Pazienti", badge: todo.toPay, hint: "sedute svolte da pagare" },
+    { id: "requests", label: "Richieste", badge: newRequests, hint: "nuove" },
     { id: "settings", label: "Impostazioni prenotazioni" },
     { id: "blocks", label: "Blocchi" },
     { id: "availability", label: "Disponibilità" },
@@ -449,8 +473,12 @@ export function Shell({
               <button key={t.id} onClick={() => setTab(t.id)} aria-pressed={tab === t.id} className={tabClass(tab === t.id)}>
                 {t.label}
                 {t.badge ? (
-                  <span className="min-w-5 h-5 px-1.5 rounded-full bg-clay-500 text-white text-xs leading-5 text-center">
+                  <span
+                    title={`${t.badge} ${t.hint}`}
+                    className="min-w-5 h-5 px-1.5 rounded-full bg-clay-500 text-white text-xs leading-5 text-center"
+                  >
                     {t.badge}
+                    <span className="sr-only"> {t.hint}</span>
                   </span>
                 ) : null}
               </button>
@@ -476,7 +504,7 @@ export function Shell({
       ) : tab === "patients" ? (
         <Patients api={api} onChange={() => void refreshTodo()} />
       ) : tab === "requests" ? (
-        <Requests api={api} />
+        <Requests api={api} newCount={newRequests} onChange={() => void refreshRequests()} />
       ) : tab === "settings" ? (
         <Settings api={api} />
       ) : tab === "blocks" ? (

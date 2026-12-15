@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, Loader2, Mail, Phone, Search } from "lucide-react";
-import type { Booking, BookingAction, RequestsApi } from "@/admin/api";
+import { isDone, isToPay, type Booking, type BookingAction, type RequestsApi } from "@/admin/api";
+import { buildPatients } from "@/admin/patientList";
 
 // Anagrafica dei pazienti: sedute fatte, pagate, da pagare e in programma.
 //
@@ -18,56 +19,6 @@ const whenFmt = new Intl.DateTimeFormat("it-IT", {
   minute: "2-digit",
 });
 const dayFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, day: "numeric", month: "long", year: "numeric" });
-
-type Patient = {
-  key: string;
-  name: string;
-  surname: string;
-  email: string;
-  phone: string | null;
-  roots: string[]; // prime prenotazioni, da cui dipendono tutte le altre
-  sessions: Booking[]; // dalla più recente
-  done: number;
-  paid: number;
-  toPay: number;
-  planned: number;
-};
-
-const isHeld = (b: Booking) => b.status === "confirmed" || b.status === "paid";
-const isDone = (b: Booking, now: number) => isHeld(b) && Date.parse(b.ends_at) <= now;
-const isPlanned = (b: Booking, now: number) =>
-  Date.parse(b.ends_at) > now && (isHeld(b) || b.status === "proposed" || b.status === "awaiting_payment");
-const isToPay = (b: Booking, now: number) => isDone(b, now) && b.status === "confirmed" && !b.payment_waived;
-
-function buildPatients(rows: Booking[], now: number): Patient[] {
-  // Stessa email e stesso nome = stessa persona, anche con più prime prenotazioni.
-  const groups = new Map<string, Booking[]>();
-  for (const b of rows) {
-    const key = [b.email, b.name, b.surname].map((s) => s.trim().toLowerCase()).join("|");
-    groups.set(key, [...(groups.get(key) ?? []), b]);
-  }
-  return [...groups.entries()]
-    .map(([key, list]) => {
-      const sessions = [...list].sort((a, b) => Date.parse(b.starts_at) - Date.parse(a.starts_at));
-      const { name, surname, email } = sessions[0];
-      return {
-        key,
-        name,
-        surname,
-        email,
-        phone: sessions.find((b) => b.phone)?.phone ?? null,
-        roots: sessions.filter((b) => !b.first_booking_id).map((b) => b.id),
-        sessions,
-        done: sessions.filter((b) => isDone(b, now)).length,
-        paid: sessions.filter((b) => b.status === "paid").length,
-        toPay: sessions.filter((b) => isToPay(b, now)).length,
-        planned: sessions.filter((b) => isPlanned(b, now)).length,
-      };
-    })
-    // Chi ha solo richieste rifiutate, scadute o da confermare non è un paziente.
-    .filter((p) => p.done + p.paid + p.planned > 0)
-    .sort((a, b) => `${a.surname} ${a.name}`.localeCompare(`${b.surname} ${b.name}`, "it"));
-}
 
 function statusText(b: Booking, now: number): string {
   if (b.status === "paid") return isDone(b, now) ? "Svolta, pagata" : "In programma, già pagata";
@@ -140,7 +91,7 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
   const shown = patients.filter(
     (p) =>
       (!onlyToPay || p.toPay > 0) &&
-      (!q || `${p.name} ${p.surname} ${p.name} ${p.email} ${p.phone ?? ""}`.toLowerCase().includes(q)),
+      (!q || `${p.name} ${p.surname} ${p.name} ${p.email ?? ""} ${p.phone ?? ""}`.toLowerCase().includes(q)),
   );
   const toPayTotal = patients.reduce((n, p) => n + p.toPay, 0);
 
@@ -218,9 +169,13 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                 {isOpen && (
                   <div className="border-t border-stone-200 p-4 space-y-4">
                     <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-stone-600">
-                      <a href={`mailto:${p.email}`} className="inline-flex items-center gap-1 hover:text-stone-900">
-                        <Mail className="w-3.5 h-3.5" /> {p.email}
-                      </a>
+                      {p.email ? (
+                        <a href={`mailto:${p.email}`} className="inline-flex items-center gap-1 hover:text-stone-900">
+                          <Mail className="w-3.5 h-3.5" /> {p.email}
+                        </a>
+                      ) : (
+                        <span>Nessuna email</span>
+                      )}
                       {p.phone && (
                         <a href={`tel:${p.phone}`} className="inline-flex items-center gap-1 hover:text-stone-900">
                           <Phone className="w-3.5 h-3.5" /> {p.phone}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Loader2, Mail, Phone, RefreshCw, Trash2 } from "lucide-react";
-import type { ContactRequest, RequestStatus, RequestsApi } from "@/admin/api";
+import { ArrowLeft, Loader2, Mail, Phone, RefreshCw, Send, Trash2 } from "lucide-react";
+import { REPLY_MAX, type ContactRequest, type RequestStatus, type RequestsApi } from "@/admin/api";
 
 const STATUS_LABEL: Record<RequestStatus, string> = {
   new: "Nuova",
@@ -30,11 +30,22 @@ const dateFormat = new Intl.DateTimeFormat("it-IT", {
 const formatDate = (iso: string) => dateFormat.format(new Date(iso));
 const fullName = (r: ContactRequest) => [r.name, r.surname].filter(Boolean).join(" ");
 
-// Risposta precompilata: si apre nel programma di posta della professionista e
-// parte dalla sua casella. Nulla passa dai server del sito né da Resend.
+// Risposta scritta qui: parte dalla casella dello studio su Aruba tramite la
+// funzione reply-request. Non passa da Resend e il testo non viene salvato nel
+// database. In alternativa si apre nel programma di posta (link mailto).
 const REPLY_SUBJECT = "La tua richiesta di contatto – Dr.ssa Ceglia";
-function replyLink(r: ContactRequest): string {
-  const body = [
+const REPLY_ERRORS: Record<string, string> = {
+  mail_not_configured: "L'invio dall'area riservata non è ancora configurato. Usa il programma di posta.",
+  mail_auth:
+    "Risposta non inviata: la casella ha rifiutato la password. Se è stata cambiata di recente va aggiornata anche su Supabase.",
+  mail_rejected: "Risposta non inviata: l'indirizzo è stato rifiutato. Controlla che sia scritto bene.",
+  not_found: "Risposta non inviata: la richiesta non esiste più.",
+};
+const REPLY_UNCERTAIN =
+  "Non so dire se la risposta è partita. Prima di riprovare controlla se ne è arrivata una copia in info@jerardaceglia.it.";
+
+function replyText(r: ContactRequest): string {
+  return [
     `Gentile ${r.name},`,
     "",
     "grazie per avermi contattata.",
@@ -43,11 +54,20 @@ function replyLink(r: ContactRequest): string {
     "",
     "Cordiali saluti,",
     "Dr.ssa Jerarda Damaris Ceglia",
-  ].join("\r\n");
-  return `mailto:${r.email}?subject=${encodeURIComponent(REPLY_SUBJECT)}&body=${encodeURIComponent(body)}`;
+  ].join("\n");
 }
+const replyLink = (r: ContactRequest, text: string) =>
+  `mailto:${r.email}?subject=${encodeURIComponent(REPLY_SUBJECT)}&body=${encodeURIComponent(text.replace(/\n/g, "\r\n"))}`;
 
-export default function Requests({ api }: { api: RequestsApi }) {
+export default function Requests({
+  api,
+  newCount,
+  onChange,
+}: {
+  api: RequestsApi;
+  newCount: number; // numeretto del menu: se cambia, l'elenco si rilegge
+  onChange: () => void;
+}) {
   const [rows, setRows] = useState<ContactRequest[] | null>(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<Filter>("new");
@@ -57,6 +77,10 @@ export default function Requests({ api }: { api: RequestsApi }) {
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [askContacted, setAskContacted] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Bozze aperte, una per richiesta. Restano solo nella memoria della pagina.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [replyError, setReplyError] = useState("");
+  const [sentTo, setSentTo] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError("");
@@ -72,7 +96,7 @@ export default function Requests({ api }: { api: RequestsApi }) {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, newCount]);
 
   const counts = useMemo(() => {
     const c: Record<Filter, number> = { new: 0, contacted: 0, closed: 0, all: 0 };
@@ -88,6 +112,7 @@ export default function Requests({ api }: { api: RequestsApi }) {
     [rows, filter],
   );
   const selected = rows?.find((r) => r.id === selectedId) ?? null;
+  const draft = selected ? drafts[selected.id] : undefined;
 
   const run = async (action: () => Promise<unknown>, failure: string) => {
     setBusy(true);
@@ -95,6 +120,7 @@ export default function Requests({ api }: { api: RequestsApi }) {
     try {
       await action();
       await load();
+      onChange();
     } catch {
       setError(failure);
     } finally {
@@ -104,6 +130,30 @@ export default function Requests({ api }: { api: RequestsApi }) {
 
   const changeStatus = (status: RequestStatus) =>
     selected && run(() => api.setStatus(selected.id, status), "Lo stato non è stato aggiornato.");
+
+  const setDraft = (id: string, text: string | null) =>
+    setDrafts((d) => {
+      const next = { ...d };
+      if (text === null) delete next[id];
+      else next[id] = text;
+      return next;
+    });
+
+  const sendReply = async (r: ContactRequest, text: string) => {
+    setBusy(true);
+    setReplyError("");
+    const code = await api.reply(r.id, text).then((x) => x.code, () => "error");
+    setBusy(false);
+    if (code) return setReplyError(REPLY_ERRORS[code] ?? REPLY_UNCERTAIN);
+    setDraft(r.id, null);
+    setSentTo(r.id);
+    if (r.status === "new") {
+      await run(
+        () => api.setStatus(r.id, "contacted"),
+        "La risposta è stata inviata, ma lo stato non è stato aggiornato: segnala tu come Ricontattata.",
+      );
+    }
+  };
 
   const remove = () =>
     selected &&
@@ -189,7 +239,10 @@ export default function Requests({ api }: { api: RequestsApi }) {
               </button>
             ))}
             <button
-              onClick={() => void load()}
+              onClick={() => {
+                void load();
+                onChange();
+              }}
               className="ml-auto p-2 text-stone-500 hover:text-stone-800"
               aria-label="Aggiorna"
               title="Aggiorna"
@@ -211,7 +264,10 @@ export default function Requests({ api }: { api: RequestsApi }) {
                       setSelectedId(r.id);
                       setConfirmDelete(false);
                       setAskContacted(null);
+                      setReplyError("");
+                      setSentTo(null);
                     }}
+                    disabled={busy}
                     className={
                       "w-full text-left bg-white rounded-xl border px-4 py-3 hover:border-sage-400 " +
                       (r.id === selectedId ? "border-sage-500 ring-2 ring-sage-100" : "border-stone-200")
@@ -255,16 +311,17 @@ export default function Requests({ api }: { api: RequestsApi }) {
               <p className="text-sm text-stone-500 mb-5">Ricevuta il {formatDate(selected.created_at)}</p>
 
               <div className="flex flex-wrap gap-2 mb-6">
-                <a
-                  href={replyLink(selected)}
+                <button
                   onClick={() => {
-                    if (selected.status === "new") setAskContacted(selected.id);
+                    setSentTo(null);
+                    setReplyError("");
+                    if (draft === undefined) setDraft(selected.id, replyText(selected));
                   }}
-                  title="Apre una risposta già impostata nel tuo programma di posta"
+                  aria-expanded={draft !== undefined}
                   className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-stone-300 text-sm hover:border-sage-400"
                 >
                   <Mail className="w-4 h-4" /> Rispondi a {selected.email}
-                </a>
+                </button>
                 {selected.phone && (
                   <a
                     href={`tel:${selected.phone}`}
@@ -274,6 +331,74 @@ export default function Requests({ api }: { api: RequestsApi }) {
                   </a>
                 )}
               </div>
+
+              {sentTo === selected.id && (
+                <p role="status" className="mb-6 text-sm text-sage-800 bg-sage-50 border border-sage-200 rounded-lg px-4 py-3">
+                  Risposta inviata a {selected.email}. Una copia arriva nella casella info@jerardaceglia.it, dove
+                  riceverai anche l'eventuale risposta.
+                </p>
+              )}
+
+              {draft !== undefined && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void sendReply(selected, draft);
+                  }}
+                  className="mb-6 rounded-xl border border-sage-200 bg-sage-50 px-4 py-4 text-sm"
+                >
+                  <label htmlFor="reply-text" className="block font-medium mb-1">
+                    Risposta a {fullName(selected)}
+                  </label>
+                  <p className="text-xs text-stone-600 mb-3">
+                    Parte da info@jerardaceglia.it. Oggetto: «{REPLY_SUBJECT}».
+                  </p>
+                  <textarea
+                    id="reply-text"
+                    value={draft}
+                    onChange={(e) => setDraft(selected.id, e.target.value)}
+                    required
+                    maxLength={REPLY_MAX}
+                    rows={10}
+                    disabled={busy}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 focus:outline-none focus:border-sage-500 focus:ring-2 focus:ring-sage-200"
+                  />
+                  {replyError && (
+                    <p role="alert" className="mt-2 text-red-700">
+                      {replyError}
+                    </p>
+                  )}
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={busy || !draft.trim() || draft === replyText(selected)}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-sage-700 text-white hover:bg-sage-800 disabled:opacity-60"
+                    >
+                      {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Invia
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setDraft(selected.id, null);
+                        setReplyError("");
+                      }}
+                      className="px-4 py-2 rounded-full border border-stone-300 bg-white"
+                    >
+                      Annulla
+                    </button>
+                    <a
+                      href={replyLink(selected, draft)}
+                      onClick={() => {
+                        if (selected.status === "new") setAskContacted(selected.id);
+                      }}
+                      className="ml-auto text-xs text-stone-600 underline underline-offset-2"
+                    >
+                      Apri nel programma di posta
+                    </a>
+                  </div>
+                </form>
+              )}
 
               {askContacted === selected.id && selected.status === "new" && (
                 <div className="mb-6 rounded-xl border border-sage-200 bg-sage-50 px-4 py-3 text-sm">

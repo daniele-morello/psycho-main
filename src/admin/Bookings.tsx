@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { AlertTriangle, CalendarPlus, Clock, Loader2, Mail, Phone, RefreshCw, Repeat } from "lucide-react";
-import { isProposedDue, type Booking, type BookingAction, type PaymentSettings, type RequestsApi } from "@/admin/api";
+import {
+  isProposedDue,
+  type Booking,
+  type BookingAction,
+  type PaymentSettings,
+  type RequestsApi,
+  type TransferDetails,
+} from "@/admin/api";
+import { buildPatients } from "@/admin/patientList";
 import Scheduler from "@/admin/Scheduler";
+import { checkTransfer, transferDraft, type TransferDraft } from "@/admin/transfer";
+import TransferFields from "@/admin/TransferFields";
 import {
   bankLines,
   cancellationText,
@@ -42,14 +52,60 @@ function remaining(iso: string): string {
 }
 
 const SIGNATURE = "Cordiali saluti,\r\nDr.ssa Jerarda Damaris Ceglia";
-const mailto = (to: string, subject: string, body: string) =>
-  `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+type Message = { href: string | null; text: string }; // href null = paziente senza email
+const mailto = (to: string | null, subject: string, body: string): Message => ({
+  href: to && `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`,
+  text: body,
+});
+
+// Apre l'email già scritta oppure, se il paziente non ha un'email, copia il testo
+// per mandarlo in un altro modo.
+function MessageLink({
+  message,
+  className,
+  onDone,
+  children,
+}: {
+  message: Message;
+  className: string;
+  onDone?: () => void;
+  children: ReactNode;
+}) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  if (message.href) {
+    return (
+      <a className={className} href={message.href} onClick={onDone}>
+        {children}
+      </a>
+    );
+  }
+  return (
+    <button
+      className={className}
+      title="Il paziente non ha un'email: copia il testo e mandalo in un altro modo"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(message.text.replace(/\r\n/g, "\n"));
+          setState("copied");
+          window.setTimeout(() => {
+            setState("idle");
+            onDone?.();
+          }, 1500);
+        } catch {
+          setState("failed");
+        }
+      }}
+    >
+      {state === "copied" ? "Testo copiato" : state === "failed" ? "Copia non riuscita" : <>{children} (copia il testo)</>}
+    </button>
+  );
+}
 
 const whatTitle = (b: Booking) => (b.first_booking_id ? "Conferma della seduta" : "Conferma del primo colloquio");
 const ourSession = (b: Booking) => (b.first_booking_id ? "la nostra seduta" : "il nostro primo colloquio");
 
 // Richiesta di bonifico anticipato, per qualunque seduta.
-function transferMail(b: Booking, payment: PaymentSettings | null): string {
+function transferMail(b: Booking, payment: PaymentSettings | null): Message {
   const price = b.price_cents ? ` di ${formatEuro(b.price_cents)}` : "";
   const deadline = b.payment_deadline ? ` entro ${deadlineFmt.format(new Date(b.payment_deadline))}` : "";
   return mailto(
@@ -61,7 +117,13 @@ function transferMail(b: Booking, payment: PaymentSettings | null): string {
       `l'orario di ${when(b.starts_at)} è disponibile per ${ourSession(b)} ${modeLabel(b)}.`,
       `Per confermarlo ti chiedo di effettuare un bonifico${price}${deadline} a queste coordinate:`,
       "",
-      ...((payment && bankLines(payment, b.ref)) ?? ["(coordinate non impostate)"]),
+      ...(bankLines(
+        {
+          bank_holder: b.bank_holder ?? payment?.bank_holder ?? null,
+          bank_iban: b.bank_iban ?? payment?.bank_iban ?? null,
+        },
+        b.ref,
+      ) ?? ["(coordinate non impostate)"]),
       "",
       "L'appuntamento sarà confermato quando riceverò il bonifico: ti scriverò per confermartelo.",
       "",
@@ -72,7 +134,7 @@ function transferMail(b: Booking, payment: PaymentSettings | null): string {
   );
 }
 
-function confirmMail(b: Booking, payment: PaymentSettings | null): string {
+function confirmMail(b: Booking, payment: PaymentSettings | null): Message {
   const video =
     b.mode === "online" && payment
       ? [platformText(payment) ? `Piattaforma usata: ${platformText(payment)}.` : "", videoInstructionsText(payment) ?? ""]
@@ -97,7 +159,7 @@ function confirmMail(b: Booking, payment: PaymentSettings | null): string {
 }
 
 // Cambio di orario: data e ora nuove, e cosa resta da fare.
-function movedMail(b: Booking): string {
+function movedMail(b: Booking): Message {
   const next =
     b.status === "pending"
       ? "Ti scriverò per confermare l'appuntamento."
@@ -113,7 +175,7 @@ function movedMail(b: Booking): string {
       `ti scrivo per spostare il nostro appuntamento ${modeLabel(b)} a ${when(b.starts_at)}.`,
       next,
       "",
-      "Se il nuovo orario non ti è possibile, rispondi a questa email.",
+      "Se il nuovo orario non ti è possibile, fammelo sapere.",
       "",
       SIGNATURE,
     ].join("\r\n"),
@@ -160,6 +222,7 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
   const [planner, setPlanner] = useState<Planner | null>(null);
   const [notice, setNotice] = useState("");
   const [confirmSkip, setConfirmSkip] = useState<{ id: string; series: boolean } | null>(null);
+  const [askTransfer, setAskTransfer] = useState<{ id: string; draft: TransferDraft; tried: boolean } | null>(null);
   const [confirmNoTransfer, setConfirmNoTransfer] = useState<string | null>(null);
   const [confirmPaid, setConfirmPaid] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -179,11 +242,16 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
     void load();
   }, [load]);
 
-  const act = async (action: BookingAction, b: Booking, transfer?: boolean): Promise<boolean> => {
+  const act = async (
+    action: BookingAction,
+    b: Booking,
+    transfer?: boolean,
+    details?: TransferDetails,
+  ): Promise<boolean> => {
     setBusy(b.id);
     setError("");
     setNotice("");
-    const result = await api.manageBooking(action, b.id, transfer);
+    const result = await api.manageBooking(action, b.id, transfer, details);
     setBusy(null);
     await load();
     onChange();
@@ -253,16 +321,49 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
       <button
         className={secondary}
         disabled={busy === b.id}
-        onClick={async () => {
-          if (await act("confirm", b, true)) {
-            setNotice("Orario accettato. Ora invia le coordinate per il bonifico dalla sezione «In attesa di bonifico».");
-          }
-        }}
+        aria-expanded={askTransfer?.id === b.id}
+        onClick={() => setAskTransfer({ id: b.id, draft: transferDraft(payment), tried: false })}
       >
         Chiedi il bonifico
       </button>
     </>
   );
+
+  // Coordinate e prezzo, già compilati e modificabili, prima di chiedere il bonifico.
+  const transferBox = (b: Booking) => {
+    if (askTransfer?.id !== b.id) return null;
+    const { errors, details } = checkTransfer(askTransfer.draft);
+    return (
+      <div className="mt-3 space-y-3">
+        <TransferFields value={askTransfer.draft} onChange={(draft) => setAskTransfer({ ...askTransfer, draft })} />
+        {askTransfer.tried && errors.length > 0 && (
+          <ul role="alert" className="text-sm text-red-700 space-y-0.5">
+            {errors.map((e) => (
+              <li key={e}>{e}</li>
+            ))}
+          </ul>
+        )}
+        <div className="flex gap-2">
+          <button
+            className={primary}
+            disabled={busy === b.id}
+            onClick={async () => {
+              if (errors.length) return setAskTransfer({ ...askTransfer, tried: true });
+              if (await act("confirm", b, true, details)) {
+                setAskTransfer(null);
+                setNotice("Orario accettato. Ora invia le coordinate per il bonifico dalla sezione «In attesa di bonifico».");
+              }
+            }}
+          >
+            Accetta e chiedi il bonifico
+          </button>
+          <button className={secondary} onClick={() => setAskTransfer(null)}>
+            Annulla
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   const moveButton = (b: Booking) => (
     <button
@@ -341,7 +442,7 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
       </p>
       <div className="flex flex-wrap gap-3 text-xs text-stone-500 mb-3">
         <span className="inline-flex items-center gap-1">
-          <Mail className="w-3.5 h-3.5" /> {b.email}
+          <Mail className="w-3.5 h-3.5" /> {b.email ?? "nessuna email"}
         </span>
         {b.phone && (
           <a href={`tel:${b.phone}`} className="inline-flex items-center gap-1 hover:text-stone-800">
@@ -356,13 +457,14 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
         </p>
       )}
       {extra}
+      {(b.status === "pending" || b.status === "proposed") && transferBox(b)}
       {confirmNoTransfer === b.id && noTransferBox(b)}
       {prompt?.id === b.id && prompt.kind === "moved" && (
         <div className="mt-3 rounded-lg border border-sage-200 bg-sage-50 px-3 py-2 text-sm">
           <p className="mb-2">Orario cambiato. Avvisa {b.name} del nuovo orario.</p>
-          <a className={primary} href={movedMail(b)} onClick={() => setPrompt(null)}>
+          <MessageLink className={primary} message={movedMail(b)} onDone={() => setPrompt(null)}>
             Scrivi il nuovo orario
-          </a>
+          </MessageLink>
         </div>
       )}
       {plannerFor(b)}
@@ -414,6 +516,8 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
       {creating && (
         <Scheduler
           api={api}
+          patients={buildPatients(rows, now)}
+          payment={payment}
           onClose={() => setCreating(false)}
           onDone={async (message) => {
             setCreating(false);
@@ -533,15 +637,15 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
                     <button className={primary} disabled={busy === b.id} onClick={() => setConfirmPaid(b.id)}>
                       Bonifico ricevuto
                     </button>
-                    <a
+                    <MessageLink
                       className={secondary}
-                      href={transferMail(b, payment)}
-                      onClick={() => {
+                      message={transferMail(b, payment)}
+                      onDone={() => {
                         if (!b.link_sent_at) setPrompt({ id: b.id, kind: "link" });
                       }}
                     >
                       {b.link_sent_at ? "Reinvia le coordinate" : "Invia le coordinate per il bonifico"}
-                    </a>
+                    </MessageLink>
                     {moveButton(b)}
                     <button className={secondary} disabled={busy === b.id} onClick={() => setConfirmNoTransfer(b.id)}>
                       Conferma senza bonifico
@@ -551,7 +655,7 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
                     </button>
                   </div>
                   {prompt?.id === b.id && prompt.kind === "link" &&
-                    promptBox("Hai inviato l'email con le coordinate per il bonifico?", async () => {
+                    promptBox("Hai inviato le coordinate per il bonifico?", async () => {
                       setPrompt(null);
                       await act("link_sent", b);
                     })}
@@ -609,9 +713,9 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
                     >
                       <CalendarPlus className="w-4 h-4" /> Fissa il prossimo appuntamento
                     </button>
-                    <a className={secondary} href={confirmMail(b, payment)}>
+                    <MessageLink className={secondary} message={confirmMail(b, payment)}>
                       Scrivi la conferma
-                    </a>
+                    </MessageLink>
                     {moveButton(b)}
                     <button className={secondary} disabled={busy === b.id} onClick={() => setConfirmCancel(b.id)}>
                       Annulla appuntamento
@@ -635,9 +739,9 @@ export default function Bookings({ api, onChange }: { api: RequestsApi; onChange
         return b ? (
           <div className="rounded-xl border border-stone-200 bg-white p-4 text-sm">
             <p className="mb-2">Richiesta rifiutata. Vuoi avvisare {b.name} {b.surname}?</p>
-            <a className={primary} href={declineMail(b)} onClick={() => setPrompt(null)}>
+            <MessageLink className={primary} message={declineMail(b)} onDone={() => setPrompt(null)}>
               Scrivi l'email
-            </a>
+            </MessageLink>
           </div>
         ) : null;
       })()}

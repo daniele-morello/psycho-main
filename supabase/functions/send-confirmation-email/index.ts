@@ -25,10 +25,10 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 // Versione attuale dell'informativa. Durante il passaggio sono accettate anche le
 // precedenti, così il sito già pubblicato continua a funzionare finché non arriva
 // il push. Con la richiesta si salva la versione che la persona ha visto davvero.
-// Togliere "2026-12-15" e "2026-12-14" circa un giorno dopo che il nuovo sito è
+// Togliere "2026-12-15b", "2026-12-15" e "2026-12-14" circa un giorno dopo che il nuovo sito è
 // online.
-const PRIVACY_VERSION = "2026-12-15b";
-const ACCEPTED_PRIVACY_VERSIONS = [PRIVACY_VERSION, "2026-12-15", "2026-12-14"];
+const PRIVACY_VERSION = "2026-12-15c";
+const ACCEPTED_PRIVACY_VERSIONS = [PRIVACY_VERSION, "2026-12-15b", "2026-12-15", "2026-12-14"];
 const IDEMPOTENCY_CONSTRAINT = "contact_requests_idempotency_key_key";
 const RATE_LIMIT_PER_HOUR = 5;
 const MAX_BODY_BYTES = 20_000;
@@ -393,7 +393,7 @@ Deno.serve(async (request: Request) => {
     "therapist",
     THERAPIST_EMAIL,
     "Nuova richiesta di contatto",
-    `<p>Nuova richiesta di contatto da ${safeName}.</p><p>Il messaggio non è incluso in questa email. I dati sono nella tabella contact_requests.</p>`,
+    `<p>Nuova richiesta di contatto da ${safeName}.</p><p>Per riservatezza il messaggio non è incluso in questa email. Per leggerlo e rispondere, entra nell'<a href="https://jerardaceglia.it/admin.html">area riservata</a>.</p>`,
     resendKey,
     from,
   );

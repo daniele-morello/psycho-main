@@ -86,7 +86,7 @@ export type Booking = {
   status: BookingStatus;
   name: string;
   surname: string;
-  email: string;
+  email: string | null; // può mancare solo per chi viene in presenza
   phone: string | null;
   confirm_deadline: string | null;
   payment_deadline: string | null;
@@ -100,18 +100,30 @@ export type Booking = {
   series_id: string | null;
   payment_waived: boolean; // seduta online gratuita (casi straordinari)
   created_by_admin: boolean; // appuntamento inserito dalla professionista
+  // Coordinate usate per questa richiesta di bonifico; null = quelle del tab
+  // «Pagamento e disdetta».
+  bank_holder: string | null;
+  bank_iban: string | null;
 };
 
-// Nuovo appuntamento inserito dalla professionista (prima seduta di un paziente).
+// Coordinate e prezzo scelti per una singola richiesta di bonifico.
+export type TransferDetails = { holder: string; iban: string; price_cents: number };
+
+// Nuovo appuntamento inserito dalla professionista: prima seduta di un paziente
+// nuovo, oppure seduta collegata a un paziente già in elenco (patient_ids).
 export type NewBooking = {
   name: string;
   surname: string;
-  email: string;
+  email: string; // vuota = non fornita, ammesso solo in presenza
   phone: string;
-  mode: Booking["mode"]; // solo una nota: le regole sono uguali per tutte
+  mode: Booking["mode"];
   transfer: boolean; // true = si chiede il bonifico, false = confermato subito
   start: string; // ISO
   allow_overlap: boolean; // orario già occupato, scelto dopo l'avviso
+  transfer_details?: TransferDetails;
+  // Prime prenotazioni del paziente scelto: la nuova si collega alla prima della
+  // lista, email e telefono si aggiornano in tutte.
+  patient_ids?: string[];
 };
 
 export type BookingAction =
@@ -144,6 +156,10 @@ export const isOverdue = (b: Booking, now = Date.now()) => {
   return limit !== null && Date.parse(limit) <= now;
 };
 
+const isHeld = (b: Booking) => b.status === "confirmed" || b.status === "paid";
+export const isDone = (b: Booking, now: number) => isHeld(b) && Date.parse(b.ends_at) <= now;
+export const isToPay = (b: Booking, now: number) => isDone(b, now) && b.status === "confirmed" && !b.payment_waived;
+
 // Cose da fare dell'area riservata (contatore e barra "Da fare").
 export function bookingTodo(list: Booking[], now = Date.now()) {
   return {
@@ -151,6 +167,7 @@ export function bookingTodo(list: Booking[], now = Date.now()) {
     proposedDue: list.filter((b) => isProposedDue(b, now)).length,
     awaiting: list.filter((b) => b.status === "awaiting_payment").length,
     linkMissing: list.filter((b) => b.status === "awaiting_payment" && !b.link_sent_at).length,
+    toPay: list.filter((b) => isToPay(b, now)).length,
   };
 }
 
@@ -171,8 +188,10 @@ export type CalendarData = {
 };
 
 const BOOKING_COLUMNS =
-  "id,ref,created_at,starts_at,ends_at,mode,status,name,surname,email,phone,confirm_deadline,payment_deadline,price_cents,pay_token,link_sent_at,paid_at,first_booking_id,series_id,payment_waived,created_by_admin," +
-  "first:bookings!bookings_first_booking_id_fkey(name,surname,email,phone)";
+  "id,ref,created_at,starts_at,ends_at,mode,status,name,surname,email,phone,confirm_deadline,payment_deadline,price_cents,pay_token,link_sent_at,paid_at,first_booking_id,series_id,payment_waived,created_by_admin,bank_holder,bank_iban," +
+  // Con il nome della colonna: Supabase rifiuta il nome del vincolo quando la
+  // tabella è collegata a sé stessa (errore PGRST200).
+  "first:first_booking_id(name,surname,email,phone)";
 
 const PAGE = 500;
 
@@ -191,7 +210,10 @@ export type AvailabilityPreview = {
 
 export type RequestsApi = {
   list(): Promise<ContactRequest[]>;
+  countNew(): Promise<number>;
   setStatus(id: string, status: RequestStatus): Promise<void>;
+  // Invia la risposta dalla casella dello studio; il testo non viene salvato.
+  reply(id: string, text: string): Promise<{ code?: string }>;
   remove(id: string): Promise<void>;
   countExpired(): Promise<number>;
   deleteExpired(): Promise<number>;
@@ -205,15 +227,31 @@ export type RequestsApi = {
   savePayment(p: PaymentSettings): Promise<void>;
   listBookings(): Promise<Booking[]>;
   // transfer vale solo per "confirm": true = prima si chiede il bonifico.
-  manageBooking(action: BookingAction, id: string, transfer?: boolean): Promise<{ code?: string }>;
+  manageBooking(
+    action: BookingAction,
+    id: string,
+    transfer?: boolean,
+    details?: TransferDetails,
+  ): Promise<{ code?: string }>;
   calendar(from: string, to: string): Promise<CalendarData>;
-  schedule(id: string, mode: Booking["mode"], starts: string[], allowOverlap: boolean): Promise<{ code?: string }>;
+  // email: solo se il paziente non l'aveva ancora e la seduta è online.
+  schedule(
+    id: string,
+    mode: Booking["mode"],
+    starts: string[],
+    allowOverlap: boolean,
+    email?: string,
+  ): Promise<{ code?: string }>;
   move(id: string, start: string, allowOverlap: boolean): Promise<{ code?: string }>;
   createBooking(input: NewBooking): Promise<{ code?: string }>;
 };
 
-async function invokeManage(client: SupabaseClient, body: Record<string, unknown>): Promise<{ code?: string; data?: unknown }> {
-  const { data, error } = await client.functions.invoke("manage-booking", { body });
+async function invokeFunction(
+  client: SupabaseClient,
+  name: string,
+  body: Record<string, unknown>,
+): Promise<{ code?: string; data?: unknown }> {
+  const { data, error } = await client.functions.invoke(name, { body });
   if (error) {
     // Il codice dell'errore (per esempio "payment_not_configured") arriva nel corpo.
     const context = (error as { context?: Response }).context;
@@ -223,7 +261,13 @@ async function invokeManage(client: SupabaseClient, body: Record<string, unknown
   return { data };
 }
 
+const invokeManage = (client: SupabaseClient, body: Record<string, unknown>) =>
+  invokeFunction(client, "manage-booking", body);
+
 const hhmm = (t: string) => t.slice(0, 5);
+
+// Uguale a MAX_TEXT in supabase/functions/reply-request.
+export const REPLY_MAX = 5000;
 
 const COLUMNS =
   "id,created_at,name,surname,email,phone,service,consultation_mode,preferred_time,message,status,status_changed_at";
@@ -239,9 +283,23 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       if (error) throw error;
       return (data ?? []) as ContactRequest[];
     },
+    // Solo il numero: nomi e messaggi non vengono scaricati.
+    async countNew() {
+      const { count, error } = await client
+        .from("contact_requests")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "new");
+      if (error) throw error;
+      return count ?? 0;
+    },
     async setStatus(id, status) {
       const { error } = await client.from("contact_requests").update({ status }).eq("id", id);
       if (error) throw error;
+    },
+    async reply(id, text) {
+      // Eseguita in Irlanda, come il database: il testo non passa da server fuori UE.
+      const { code } = await invokeFunction(client, "reply-request?forceFunctionRegion=eu-west-1", { id, text });
+      return { code };
     },
     async remove(id) {
       const { error } = await client.from("contact_requests").delete().eq("id", id);
@@ -357,8 +415,8 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       const { code } = await invokeManage(client, { action: "expire" });
       return code ? list : read();
     },
-    async manageBooking(action, id, transfer) {
-      const { code } = await invokeManage(client, { action, id, transfer });
+    async manageBooking(action, id, transfer, details) {
+      const { code } = await invokeManage(client, { action, id, transfer, transfer_details: details });
       return { code };
     },
     async calendar(from, to) {
@@ -366,8 +424,8 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       if (code) throw new Error(code);
       return data as CalendarData;
     },
-    async schedule(id, mode, starts, allowOverlap) {
-      const { code } = await invokeManage(client, { action: "schedule", id, mode, starts, allow_overlap: allowOverlap });
+    async schedule(id, mode, starts, allowOverlap, email) {
+      const { code } = await invokeManage(client, { action: "schedule", id, mode, starts, allow_overlap: allowOverlap, email });
       return { code };
     },
     async move(id, start, allowOverlap) {
@@ -488,6 +546,8 @@ export function demoApi(): RequestsApi {
     series_id: null,
     payment_waived: false,
     created_by_admin: false,
+    bank_holder: null,
+    bank_iban: null,
     ...b,
   });
   const ACTIVE: BookingStatus[] = ["pending", "proposed", "awaiting_payment", "confirmed", "paid"];
@@ -564,12 +624,17 @@ export function demoApi(): RequestsApi {
           .map((b) => ({ id: b.id, ref: b.ref, start: b.starts_at, end: b.ends_at, status: b.status, mode: b.mode })),
       };
     },
-    async schedule(id, mode, starts, allowOverlap) {
+    async schedule(id, mode, starts, allowOverlap, email) {
       const b = bookings.find((x) => x.id === id);
       if (!b) return { code: "not_found" };
       const root = bookings.find((x) => x.id === (b.first_booking_id ?? b.id)) ?? b;
       const length = settings.session_minutes * 60_000;
       if (!allowOverlap && starts.some((s) => overlaps(Date.parse(s), Date.parse(s) + length))) return { code: "slot_taken" };
+      if (mode === "online" && !root.email) {
+        if (!email) return { code: "email_required" };
+        root.email = email;
+        bookings = bookings.map((x) => (x.id === root.id || x.first_booking_id === root.id ? { ...x, email } : x));
+      }
       const series = starts.length > 1 ? crypto.randomUUID() : null;
       bookings = [
         ...bookings,
@@ -596,6 +661,9 @@ export function demoApi(): RequestsApi {
       const start = Date.parse(input.start);
       const length = settings.session_minutes * 60_000;
       if (!input.allow_overlap && overlaps(start, start + length)) return { code: "slot_taken" };
+      const ids = input.patient_ids ?? [];
+      const contact = { ...(input.email && { email: input.email }), ...(input.phone && { phone: input.phone }) };
+      bookings = bookings.map((x) => (ids.includes(x.first_booking_id ?? x.id) ? { ...x, ...contact } : x));
       bookings = [
         ...bookings,
         demoBooking({
@@ -605,13 +673,16 @@ export function demoApi(): RequestsApi {
           mode: input.mode,
           name: input.name,
           surname: input.surname,
-          email: input.email,
+          email: input.email || null,
           phone: input.phone || null,
           starts_at: new Date(start).toISOString(),
           ends_at: new Date(start + length).toISOString(),
           confirm_deadline: null,
           created_by_admin: true,
-          price_cents: input.transfer ? payment.online_price_cents : null,
+          first_booking_id: ids[0] ?? null,
+          price_cents: input.transfer ? (input.transfer_details?.price_cents ?? payment.online_price_cents) : null,
+          bank_holder: input.transfer_details?.holder ?? null,
+          bank_iban: input.transfer_details?.iban ?? null,
           payment_deadline: input.transfer ? new Date(Date.now() + payment.payment_window_hours * 3_600_000).toISOString() : null,
         }),
       ];
@@ -628,7 +699,7 @@ export function demoApi(): RequestsApi {
       );
       return {};
     },
-    async manageBooking(action, id, transfer) {
+    async manageBooking(action, id, transfer, details) {
       const b = bookings.find((x) => x.id === id);
       if (!b) return { code: "not_found" };
       if (action === "delete") {
@@ -652,10 +723,12 @@ export function demoApi(): RequestsApi {
         : action === "decline" ? { status: "declined" }
         : action === "cancel" ? { status: "cancelled" }
         : action === "link_sent" ? { link_sent_at: new Date().toISOString() }
-        : !transfer ? { status: "confirmed", payment_deadline: null, price_cents: null }
+        : !transfer ? { status: "confirmed", payment_deadline: null, price_cents: null, bank_holder: null, bank_iban: null }
         : {
           status: "awaiting_payment",
-          price_cents: payment.online_price_cents,
+          price_cents: details?.price_cents ?? payment.online_price_cents,
+          bank_holder: details?.holder ?? null,
+          bank_iban: details?.iban ?? null,
           payment_deadline: new Date(Date.now() + payment.payment_window_hours * 3_600_000).toISOString(),
         };
       bookings = bookings.map((x) => (x.id === id ? { ...x, ...patch } : x));
@@ -712,6 +785,13 @@ export function demoApi(): RequestsApi {
     },
     async list() {
       return rows.map((r) => ({ ...r }));
+    },
+    async reply() {
+      await new Promise((r) => setTimeout(r, 600));
+      return {};
+    },
+    async countNew() {
+      return rows.filter((r) => r.status === "new").length;
     },
     async setStatus(id, status) {
       rows = rows.map((r) =>

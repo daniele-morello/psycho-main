@@ -24,7 +24,7 @@ const faqs = [
   },
   {
     q: "Quali sono i costi?",
-    a: "Il costo della seduta viene comunicato durante la prima consulenza. Offro anche un numero limitato di posti a tariffe agevolate — non esitare a parlarmene apertamente.",
+    a: "Il costo della seduta viene comunicato durante la prima consulenza.",
   },
 ];
 

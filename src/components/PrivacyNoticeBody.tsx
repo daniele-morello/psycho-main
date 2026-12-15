@@ -23,12 +23,12 @@ export default function PrivacyNoticeBody() {
         <h3 className={H3}>1. Chi tratta i tuoi dati</h3>
         <p>
           Titolare del trattamento è la Dr.ssa Jerarda Damaris Ceglia,
-          psicologa e psicoterapeuta, con studio in Via dei Colli 18, Padova.
+          psicologa e psicoterapeuta, con studio a Tufara Valle (BN).
         </p>
         <p>
           Per qualsiasi domanda sui tuoi dati puoi scrivere a{" "}
-          <a className={LINK} href="mailto:jerardadamarisceglia@gmail.com">
-            jerardadamarisceglia@gmail.com
+          <a className={LINK} href="mailto:info@jerardaceglia.it">
+            info@jerardaceglia.it
           </a>
           .
         </p>
@@ -181,8 +181,13 @@ export default function PrivacyNoticeBody() {
             l’avviso alla professionista riceve solo nome e cognome.
           </li>
           <li>
-            <strong>Google (Gmail)</strong>: è il servizio di posta da cui la
-            professionista ti risponde.
+            <strong>Aruba</strong>: gestisce la casella info@jerardaceglia.it,
+            da cui la professionista ti risponde. Le email sono conservate nei
+            suoi data center in Italia.
+          </li>
+          <li>
+            <strong>Google (Gmail)</strong>: per ora riceve l’avviso di nuova
+            richiesta, che contiene solo nome e cognome.
           </li>
           <li>
             <strong>GitHub Pages</strong>: ospita le pagine del sito e riceve
@@ -282,7 +287,7 @@ export default function PrivacyNoticeBody() {
           pagina, con la data dell’ultimo aggiornamento.
         </p>
         <p>
-          Ultimo aggiornamento: 14 dicembre 2026 (versione «2026-12-14»). Insieme
+          Ultimo aggiornamento: 15 dicembre 2026 (versione «2026-12-15»). Insieme
           a ogni richiesta viene salvata la versione dell’informativa letta al
           momento dell’invio.
         </p>

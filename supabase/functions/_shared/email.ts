@@ -2,7 +2,7 @@
 // all'indirizzo del proprietario dell'account: gli altri invii falliscono e
 // vengono solo registrati nei log, senza bloccare l'operazione.
 
-export const THERAPIST_EMAIL = "jerardadamarisceglia@gmail.com";
+export const THERAPIST_EMAIL = "info@jerardaceglia.it";
 
 // Destinatario degli avvisi alla professionista (solo numeri, nessun dato del
 // paziente). ALERT_EMAIL permette di cambiarlo senza toccare il codice.

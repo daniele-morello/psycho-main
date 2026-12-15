@@ -38,13 +38,13 @@ export default function Footer() {
               Informativa sulla Privacy
             </a>
             <a
-              href="https://www.google.com/maps/search/?api=1&query=Via%20dei%20Colli%2018%2C%20Padova"
+              href="https://www.google.com/maps/search/?api=1&query=Tufara%20Valle%20(BN)"
               target="_blank"
               rel="noopener noreferrer"
               data-allow-select=""
               className="hover:text-sage-400 transition-colors select-text"
             >
-              Via dei Colli 18, Padova
+              Tufara Valle (BN)
               <span className="sr-only">, apre Google Maps</span>
             </a>
             <a
@@ -55,17 +55,17 @@ export default function Footer() {
               +39 340 123 4567
             </a>
             <a
-              href="mailto:jerardadamarisceglia@gmail.com"
+              href="mailto:info@jerardaceglia.it"
               data-allow-select=""
               className="hover:text-sage-400 transition-colors select-text"
             >
-              jerardadamarisceglia@gmail.com
+              info@jerardaceglia.it
             </a>
           </nav>
         </div>
 
         <div className="mt-10 pt-8 border-t border-stone-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500">
-          <p>Psicologa iscritta all'Albo dell'Ordine di Padova · n. 4521</p>
+          <p>Iscritta all'Ordine degli Psicologi della Campania n. 9501-A</p>
           <p>
             © {new Date().getFullYear()} Dr.ssa Jerarda Damaris Ceglia. Tutti i diritti
             riservati.

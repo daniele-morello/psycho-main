@@ -4,7 +4,8 @@ import { fileURLToPath, URL } from 'node:url';
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  base: process.env.GITHUB_PAGES === 'true' ? '/psycho-main/' : '/',
+  // Il sito è servito alla radice di jerardaceglia.it (dominio collegato a GitHub Pages).
+  base: '/',
   plugins: [react()],
   resolve: {
     alias: {

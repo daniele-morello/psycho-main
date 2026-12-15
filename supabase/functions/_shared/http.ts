@@ -1,6 +1,11 @@
 // CORS e risposte JSON comuni alle funzioni pubbliche del sito.
 
-const DEFAULT_ORIGINS = ["http://localhost:5173", "https://daniele-morello.github.io"];
+const DEFAULT_ORIGINS = [
+  "http://localhost:5173",
+  "https://jerardaceglia.it",
+  "https://www.jerardaceglia.it",
+  "https://daniele-morello.github.io",
+];
 
 export function allowedOrigins(): string[] {
   const configured = Deno.env.get("ALLOWED_ORIGINS");

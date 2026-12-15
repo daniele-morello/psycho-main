@@ -5,7 +5,7 @@ import PrivacyNoticeDialog from "@/components/PrivacyNoticeDialog";
 import BookingForm from "@/components/BookingForm";
 import { emailError, personNameError, phoneError } from "@/lib/validation";
 
-const PRIVACY_VERSION = "2026-12-14";
+const PRIVACY_VERSION = "2026-12-15";
 // Prenotazione online del primo colloquio: per ora spenta. Rimettere true per
 // mostrare di nuovo la scelta «Chiedo informazioni / Prenoto il primo colloquio».
 const BOOKING_ENABLED = false;
@@ -22,10 +22,10 @@ const inputClass =
   "w-full px-4 py-3 rounded-lg border border-stone-300 bg-clay-50/50 text-stone-800 placeholder-stone-400 focus:outline-none focus:border-sage-500 focus:ring-2 focus:ring-sage-200 transition-all";
 const consultationModes = ["Online", "In presenza"] as const;
 const CONSULTATION_REQUIRED_MESSAGE = "Seleziona la modalità della consulenza";
-const STUDIO_ADDRESS = "Via dei Colli 18, Padova";
+const STUDIO_ADDRESS = "Tufara Valle (BN)";
 const STUDIO_PHONE_TEXT = "+39 340 123 4567";
 const STUDIO_PHONE_LINK = "tel:+393401234567";
-const STUDIO_EMAIL = "jerardadamarisceglia@gmail.com";
+const STUDIO_EMAIL = "info@jerardaceglia.it";
 const contactLinkClass =
   "text-sm text-sage-100/70 no-underline select-text rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage-200";
 

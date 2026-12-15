@@ -25,14 +25,17 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 // Versione attuale dell'informativa. Durante il passaggio è accettata anche la
 // precedente, così il sito già pubblicato continua a funzionare finché non arriva
 // il push. Con la richiesta si salva la versione che la persona ha visto davvero.
-// Togliere "2026-12-03" circa un giorno dopo che il nuovo sito è online; con
-// quella versione il modulo mandava ancora l'orario preferito (preferred_time).
-const PRIVACY_VERSION = "2026-12-14";
-const ACCEPTED_PRIVACY_VERSIONS = [PRIVACY_VERSION, "2026-12-03"];
+// Togliere "2026-12-14" circa un giorno dopo che il nuovo sito è online.
+const PRIVACY_VERSION = "2026-12-15";
+const ACCEPTED_PRIVACY_VERSIONS = [PRIVACY_VERSION, "2026-12-14"];
 const IDEMPOTENCY_CONSTRAINT = "contact_requests_idempotency_key_key";
 const RATE_LIMIT_PER_HOUR = 5;
 const MAX_BODY_BYTES = 20_000;
-const THERAPIST_EMAIL = "jerardadamarisceglia@gmail.com";
+// Casella dello studio: indicata ai pazienti e usata come indirizzo di risposta.
+const THERAPIST_EMAIL = "info@jerardaceglia.it";
+// Avviso di nuova richiesta: resta sulla Gmail finché il dominio non è
+// verificato su Resend (senza dominio verificato Resend non consegna altrove).
+const NOTIFY_EMAIL = "jerardadamarisceglia@gmail.com";
 const SERVICES = [
   "Psicoterapia individuale",
   "Terapia di coppia",
@@ -45,6 +48,8 @@ const PHONE_NUMBER = /^\+?[0-9]{6,30}$/;
 
 const DEFAULT_ORIGINS = [
   "http://localhost:5173",
+  "https://jerardaceglia.it",
+  "https://www.jerardaceglia.it",
   "https://daniele-morello.github.io",
 ];
 
@@ -386,7 +391,7 @@ Deno.serve(async (request: Request) => {
   );
   await sendEmail(
     "therapist",
-    THERAPIST_EMAIL,
+    NOTIFY_EMAIL,
     "Nuova richiesta di contatto",
     `<p>Nuova richiesta di contatto da ${safeName}.</p><p>Il messaggio non è incluso in questa email. I dati sono nella tabella contact_requests.</p>`,
     resendKey,

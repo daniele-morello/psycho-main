@@ -8,8 +8,10 @@ Versione in vigore nel codice: **2026-12-14** (solo modulo «Chiedo informazioni
 
 ## Dati dello studio
 
-- [ ] Sede, telefono, Ordine e numero di iscrizione all'Albo: oggi sono dati di
-      esempio («Via dei Colli 18, Padova», «+39 340 123 4567», «n. 4521»).
+- [ ] Sede: messa solo la località «Tufara Valle (BN)» il 14/12/2026; mancano via,
+      numero civico, comune e CAP.
+- [ ] Telefono: ancora di esempio («+39 340 123 4567»).
+- [x] Ordine: Ordine degli Psicologi della Campania n. 9501-A (14/12/2026).
 - [ ] Partita IVA e, se c'è, PEC.
 - [x] Ritratto in «Chi sono»: sostituito il 3/12/2026 con la foto della
       dottoressa (`public/images/ritratto.jpg`, 900×1200, senza metadati).

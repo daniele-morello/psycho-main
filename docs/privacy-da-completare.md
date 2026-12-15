@@ -8,11 +8,12 @@ Versione in vigore nel codice: **2026-12-14** (solo modulo «Chiedo informazioni
 
 ## Dati dello studio
 
-- [ ] Sede: messa solo la località «Tufara Valle (BN)» il 14/12/2026; mancano via,
-      numero civico, comune e CAP.
-- [ ] Telefono: ancora di esempio («+39 340 123 4567»).
+- [x] Sede: sul sito si indica solo la località «Tufara Valle (BN)», per scelta
+      (15/12/2026).
+- [x] Telefono: inserito quello vero in contatti e fondo pagina (15/12/2026).
 - [x] Ordine: Ordine degli Psicologi della Campania n. 9501-A (14/12/2026).
-- [ ] Partita IVA e, se c'è, PEC.
+- [x] Partita IVA: inserita in fondo alla pagina (15/12/2026).
+- [ ] PEC, se c'è e se si vuole indicarla.
 - [x] Ritratto in «Chi sono»: sostituito il 3/12/2026 con la foto della
       dottoressa (`public/images/ritratto.jpg`, 900×1200, senza metadati).
 

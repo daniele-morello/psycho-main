@@ -23,8 +23,8 @@ const inputClass =
 const consultationModes = ["Online", "In presenza"] as const;
 const CONSULTATION_REQUIRED_MESSAGE = "Seleziona la modalità della consulenza";
 const STUDIO_ADDRESS = "Tufara Valle (BN)";
-const STUDIO_PHONE_TEXT = "+39 340 123 4567";
-const STUDIO_PHONE_LINK = "tel:+393401234567";
+const STUDIO_PHONE_TEXT = "+39 320 437 5151";
+const STUDIO_PHONE_LINK = "tel:+393204375151";
 const STUDIO_EMAIL = "info@jerardaceglia.it";
 const contactLinkClass =
   "text-sm text-sage-100/70 no-underline select-text rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage-200";

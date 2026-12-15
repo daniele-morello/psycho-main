@@ -48,11 +48,11 @@ export default function Footer() {
               <span className="sr-only">, apre Google Maps</span>
             </a>
             <a
-              href="tel:+393401234567"
+              href="tel:+393204375151"
               data-allow-select=""
               className="hover:text-sage-400 transition-colors select-text"
             >
-              +39 340 123 4567
+              +39 320 437 5151
             </a>
             <a
               href="mailto:info@jerardaceglia.it"
@@ -65,7 +65,11 @@ export default function Footer() {
         </div>
 
         <div className="mt-10 pt-8 border-t border-stone-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500">
-          <p>Iscritta all'Ordine degli Psicologi della Campania n. 9501-A</p>
+          <p className="text-center sm:text-left">
+            Iscritta all'Ordine degli Psicologi della Campania n. 9501-A
+            <br />
+            P. IVA 03152580647
+          </p>
           <p>
             © {new Date().getFullYear()} Dr.ssa Jerarda Damaris Ceglia. Tutti i diritti
             riservati.

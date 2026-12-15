@@ -20,7 +20,7 @@ export default function Hero() {
           className="text-sm tracking-wider-2 uppercase mb-6 animate-fade-in"
           style={{ animationDelay: "0.2s" }}
         >
-          Psicoterapia · Individuale e di Coppia
+          Psicologa e Psicoterapeuta · Tufara Valle (BN) e online
         </p>
         <h1
           className="text-5xl md:text-7xl lg:text-8xl leading-[1.05] font-light animate-fade-up"

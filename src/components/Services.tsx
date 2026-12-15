@@ -30,8 +30,9 @@ export default function Services() {
             Aree di intervento
           </h2>
           <p className="text-stone-600 leading-relaxed mt-6">
-            Offro percorsi terapeutici personalizzati per adulti, coppie e
-            adolescenti, in un ambiente riservato e accogliente.
+            Offro percorsi di psicoterapia personalizzati per adulti, coppie e
+            adolescenti, in un ambiente riservato e accogliente: nello studio di
+            Tufara Valle, in provincia di Benevento, oppure online.
           </p>
         </div>
 

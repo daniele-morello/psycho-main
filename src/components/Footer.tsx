@@ -65,11 +65,10 @@ export default function Footer() {
         </div>
 
         <div className="mt-10 pt-8 border-t border-stone-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500">
-          <p className="text-center sm:text-left">
-            Iscritta all'Ordine degli Psicologi della Campania n. 9501-A
-            <br />
-            P. IVA 03152580647
-          </p>
+          <div className="text-center sm:text-left">
+            <p>Iscritta all'Ordine degli Psicologi della Campania n. 9501-A</p>
+            <p>P. IVA 03152580647</p>
+          </div>
           <p>
             © {new Date().getFullYear()} Dr.ssa Jerarda Damaris Ceglia. Tutti i diritti
             riservati.

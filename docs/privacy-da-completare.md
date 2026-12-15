@@ -4,7 +4,7 @@ Promemoria interno, non pubblicato nel sito. L'informativa pubblica
 (`src/components/PrivacyNoticeBody.tsx` e `public/informativa-privacy.html`,
 da tenere uguali) è scritta per il paziente; i dubbi aperti stanno qui.
 
-Versione in vigore nel codice: **2026-12-14** (solo modulo «Chiedo informazioni»).
+Versione in vigore nel codice: **2026-12-15b** (solo modulo «Chiedo informazioni»).
 
 ## Dati dello studio
 

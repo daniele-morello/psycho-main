@@ -182,12 +182,9 @@ export default function PrivacyNoticeBody() {
           </li>
           <li>
             <strong>Aruba</strong>: gestisce la casella info@jerardaceglia.it,
-            da cui la professionista ti risponde. Le email sono conservate nei
-            suoi data center in Italia.
-          </li>
-          <li>
-            <strong>Google (Gmail)</strong>: per ora riceve l’avviso di nuova
-            richiesta, che contiene solo nome e cognome.
+            da cui la professionista ti risponde e su cui riceve l’avviso di
+            nuova richiesta, che contiene solo nome e cognome. Le email sono
+            conservate nei suoi data center in Italia.
           </li>
           <li>
             <strong>GitHub Pages</strong>: ospita le pagine del sito e riceve
@@ -205,7 +202,7 @@ export default function PrivacyNoticeBody() {
         <h3 className={H3}>8. Dati fuori dall’Unione Europea</h3>
         <p>
           Il database con le richieste si trova nell’Unione Europea. Alcuni
-          fornitori (Resend, Google e GitHub) sono società con sede negli Stati
+          fornitori (Resend e GitHub) sono società con sede negli Stati
           Uniti e potrebbero trattare dati anche lì. In questi casi il
           trasferimento avviene con le garanzie previste dagli articoli 44 e
           seguenti del GDPR, come la decisione di adeguatezza sul quadro UE-USA
@@ -287,7 +284,7 @@ export default function PrivacyNoticeBody() {
           pagina, con la data dell’ultimo aggiornamento.
         </p>
         <p>
-          Ultimo aggiornamento: 15 dicembre 2026 (versione «2026-12-15»). Insieme
+          Ultimo aggiornamento: 15 dicembre 2026 (versione «2026-12-15b»). Insieme
           a ogni richiesta viene salvata la versione dell’informativa letta al
           momento dell’invio.
         </p>

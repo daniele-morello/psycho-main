@@ -22,20 +22,20 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 // ingress. Auth ha Sb-Forwarded-For, ma vale solo per Auth e solo con chiave
 // segreta: non si applica a questa funzione pubblica.
 
-// Versione attuale dell'informativa. Durante il passaggio è accettata anche la
-// precedente, così il sito già pubblicato continua a funzionare finché non arriva
+// Versione attuale dell'informativa. Durante il passaggio sono accettate anche le
+// precedenti, così il sito già pubblicato continua a funzionare finché non arriva
 // il push. Con la richiesta si salva la versione che la persona ha visto davvero.
-// Togliere "2026-12-14" circa un giorno dopo che il nuovo sito è online.
-const PRIVACY_VERSION = "2026-12-15";
-const ACCEPTED_PRIVACY_VERSIONS = [PRIVACY_VERSION, "2026-12-14"];
+// Togliere "2026-12-15" e "2026-12-14" circa un giorno dopo che il nuovo sito è
+// online.
+const PRIVACY_VERSION = "2026-12-15b";
+const ACCEPTED_PRIVACY_VERSIONS = [PRIVACY_VERSION, "2026-12-15", "2026-12-14"];
 const IDEMPOTENCY_CONSTRAINT = "contact_requests_idempotency_key_key";
 const RATE_LIMIT_PER_HOUR = 5;
 const MAX_BODY_BYTES = 20_000;
-// Casella dello studio: indicata ai pazienti e usata come indirizzo di risposta.
+// Casella dello studio: indicata ai pazienti, usata come indirizzo di risposta e
+// destinataria degli avvisi di nuova richiesta. Perché gli avvisi arrivino,
+// RESEND_FROM deve essere un indirizzo del dominio verificato su Resend.
 const THERAPIST_EMAIL = "info@jerardaceglia.it";
-// Avviso di nuova richiesta: resta sulla Gmail finché il dominio non è
-// verificato su Resend (senza dominio verificato Resend non consegna altrove).
-const NOTIFY_EMAIL = "jerardadamarisceglia@gmail.com";
 const SERVICES = [
   "Psicoterapia individuale",
   "Terapia di coppia",
@@ -391,7 +391,7 @@ Deno.serve(async (request: Request) => {
   );
   await sendEmail(
     "therapist",
-    NOTIFY_EMAIL,
+    THERAPIST_EMAIL,
     "Nuova richiesta di contatto",
     `<p>Nuova richiesta di contatto da ${safeName}.</p><p>Il messaggio non è incluso in questa email. I dati sono nella tabella contact_requests.</p>`,
     resendKey,

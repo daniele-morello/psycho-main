@@ -4,7 +4,7 @@ import { CalendarPlus, ChevronDown, Loader2, Mail, Pencil, Phone, Search } from 
 import { isDone, isTodo, type Booking, type BookingAction, type PatientData, type PaymentInfo, type PaymentMethod, type RequestsApi } from "@/admin/api";
 import Bookings, { DeleteSession, type BookingFocus } from "@/admin/Bookings";
 import MailBox from "@/admin/MailBox";
-import { freeMail } from "@/admin/messages";
+import { freeMail, mailErrorOr, paidMail, sentNotice } from "@/admin/messages";
 import PatientDot from "@/admin/PatientDot";
 import { buildPatients, type Patient } from "@/admin/patientList";
 import Pill, { type Tone } from "@/admin/Pill";
@@ -88,6 +88,7 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
   const [editing, setEditing] = useState<string | null>(null);
   const [session, setSession] = useState<string | null>(null); // seduta aperta
   const [paying, setPaying] = useState<string | null>(null); // seduta da segnare pagata
+  const [payError, setPayError] = useState<{ id: string; text: string } | null>(null); // pagata, ma email non partita
   const [next, setNext] = useState<{ id: string; n: number } | null>(null); // prossimo appuntamento
   const [wide, setWide] = useState(false); // calendario aperto, in una seduta
   const [wideTop, setWideTop] = useState(false); // calendario aperto, in alto
@@ -147,6 +148,7 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
   const openSession = (id: string | null) => {
     setSession(id);
     setPaying(null);
+    setPayError(null);
     setWide(false);
     setNext(null);
     setWideNext(false);
@@ -160,13 +162,13 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
     );
   }
 
-  const act = async (action: BookingAction, ids: string[], paid?: PaymentInfo) => {
+  const act = async (action: BookingAction, ids: string[]) => {
     setBusy(true);
     setError("");
-    if (!paid) openSession(null);
+    openSession(null);
     let failed = false;
     for (const id of ids) {
-      if ((await api.manageBooking(action, id, undefined, undefined, paid)).code) failed = true;
+      if ((await api.manageBooking(action, id)).code) failed = true;
     }
     await load();
     setTopReload((n) => n + 1);
@@ -174,6 +176,27 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
     setBusy(false);
     openSession(null);
     if (failed) setError("L'operazione non è riuscita. Ho aggiornato l'elenco: controlla e riprova.");
+  };
+
+  // Prima si salva il pagamento, poi parte l'email: se non parte, il pagamento resta.
+  const pay = async (b: Booking, key: string, paid: PaymentInfo, notify: boolean) => {
+    setBusy(true);
+    setError("");
+    setSent(null);
+    const { code } = await api.manageBooking("mark_paid", b.id, undefined, undefined, paid).catch(() => ({ code: "error" }));
+    const mail =
+      !code && notify
+        ? await api.sendMail({ booking_id: b.id }, paidMail(b, paid)).catch(() => ({ code: "mail_uncertain", saved: false }))
+        : null;
+    await load();
+    setTopReload((n) => n + 1);
+    onChange();
+    setBusy(false);
+    openSession(null);
+    if (code) return setError("L'operazione non è riuscita. Ho aggiornato l'elenco: controlla e riprova.");
+    const done = "Seduta segnata pagata.";
+    if (mail?.code) setPayError({ id: b.id, text: `${done} ${mailErrorOr(mail.code)}` });
+    else setSent({ key, text: mail ? `${done} ${sentNotice(b.email ?? "", !!mail.saved)}` : `${done} Nessuna email inviata.` });
   };
 
   const now = Date.now();
@@ -450,7 +473,7 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
                                 setPaying(paying === b.id ? null : b.id);
                               }}
                             >
-                              Segna pagata
+                              {b.email ? "Segna pagata e invia conferma" : "Segna pagata"}
                             </button>
                           )}
                           {b.status === "paid" && (
@@ -481,7 +504,17 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
                           )}
                           </span>
                           {paying === b.id && (
-                            <PayForm busy={busy} onClose={() => setPaying(null)} onSave={(paid) => void act("mark_paid", [b.id], paid)} />
+                            <PayForm
+                              busy={busy}
+                              email={b.email}
+                              onClose={() => setPaying(null)}
+                              onSave={(paid, notify) => void pay(b, p.key, paid, notify)}
+                            />
+                          )}
+                          {payError?.id === b.id && (
+                            <p role="alert" className="w-full text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                              {payError.text}
+                            </p>
                           )}
                           {session === b.id && (
                             <div className="w-full rounded-xl border border-stone-200 bg-stone-50 p-3">
@@ -540,8 +573,18 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
   );
 }
 
-// Come e quando è stata pagata la seduta.
-function PayForm({ busy, onClose, onSave }: { busy: boolean; onClose: () => void; onSave: (paid: PaymentInfo) => void }) {
+// Come e quando è stata pagata la seduta. Con l'email si può avvisare il paziente.
+function PayForm({
+  busy,
+  email,
+  onClose,
+  onSave,
+}: {
+  busy: boolean;
+  email: string | null;
+  onClose: () => void;
+  onSave: (paid: PaymentInfo, notify: boolean) => void;
+}) {
   const [method, setMethod] = useState<PaymentMethod>("bonifico");
   const [on, setOn] = useState(today);
   const [error, setError] = useState("");
@@ -549,15 +592,18 @@ function PayForm({ busy, onClose, onSave }: { busy: boolean; onClose: () => void
     { id: "bonifico", label: "Bonifico" },
     { id: "contanti", label: "Contanti" },
   ];
+  const save = (notify: boolean) => {
+    if (!on) return setError("Scegli il giorno del pagamento.");
+    if (on > today()) return setError("Il giorno del pagamento non può essere nel futuro.");
+    if (on < `${Number(today().slice(0, 4)) - 4}-01-01`) return setError("Controlla l'anno del pagamento.");
+    onSave({ method, on }, notify);
+  };
   return (
     <form
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        if (!on) return setError("Scegli il giorno del pagamento.");
-        if (on > today()) return setError("Il giorno del pagamento non può essere nel futuro.");
-        if (on < `${Number(today().slice(0, 4)) - 4}-01-01`) return setError("Controlla l'anno del pagamento.");
-        onSave({ method, on });
+        save(!!email);
       }}
       className="w-full rounded-xl border border-stone-200 bg-stone-50 p-3 space-y-3"
     >
@@ -600,10 +646,16 @@ function PayForm({ busy, onClose, onSave }: { busy: boolean; onClose: () => void
           {error}
         </p>
       )}
-      <div className="flex gap-2">
+      {email && <p className="text-xs text-stone-600 break-words">La conferma del pagamento parte subito per email, a {email}.</p>}
+      <div className="flex flex-wrap gap-2">
         <button type="submit" disabled={busy} className={button + " bg-sage-700 border-sage-700 text-white hover:bg-sage-800 inline-flex items-center gap-1.5"}>
-          {busy && <Loader2 className="w-4 h-4 animate-spin" />} Conferma il pagamento
+          {busy && <Loader2 className="w-4 h-4 animate-spin" />} {email ? "Segna pagata e invia" : "Conferma il pagamento"}
         </button>
+        {email && (
+          <button type="button" disabled={busy} className={secondary} onClick={() => save(false)}>
+            Segna pagata senza email
+          </button>
+        )}
         <button type="button" disabled={busy} className={secondary} onClick={onClose}>
           Annulla
         </button>

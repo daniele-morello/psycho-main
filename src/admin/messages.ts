@@ -1,4 +1,4 @@
-import type { Booking, PaymentSettings } from "@/admin/api";
+import type { Booking, PaymentInfo, PaymentSettings } from "@/admin/api";
 import {
   bankLines,
   cancellationText,
@@ -81,6 +81,20 @@ export function confirmMail(b: Booking, payment: PaymentSettings | null): Messag
       b.status === "paid" && b.price_cents ? `ho ricevuto il bonifico: ${confirm}` : confirm,
       b.payment_waived ? "La seduta è gratuita: non è richiesto alcun pagamento." : null,
       video,
+    ),
+  };
+}
+
+// Pagamento registrato dalla scheda del paziente.
+export function paidMail(b: Booking, paid: PaymentInfo): Message {
+  const day = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, day: "numeric", month: "long", year: "numeric" });
+  return {
+    subject: "Conferma del pagamento – Dr.ssa Ceglia",
+    text: letter(
+      b.name,
+      `confermo di aver ricevuto il pagamento per ${ourSession(b)} ${modeLabel(b)} di ${when(b.starts_at)}.`,
+      `Modalità: ${paid.method}\nData del pagamento: ${day.format(new Date(`${paid.on}T12:00:00Z`))}`,
+      "Questa email non sostituisce la fattura o la ricevuta.",
     ),
   };
 }

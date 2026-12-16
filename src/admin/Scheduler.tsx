@@ -289,7 +289,7 @@ export default function Scheduler({
             : result.code === "too_late_to_pay"
               ? "Con questo orario non resta tempo per il bonifico: scegli un giorno più avanti oppure conferma senza bonifico."
               : result.code === "payment_not_configured"
-                ? "Per chiedere il bonifico servono prezzo, intestatario e IBAN. In alternativa scegli «Conferma subito»."
+                ? "Per chiedere il bonifico servono prezzo, intestatario e IBAN. In alternativa scegli «Prenota subito»."
                 : result.code === "email_required"
                   ? "Per una seduta online serve l'email del paziente."
                 : result.code === "invalid"
@@ -541,7 +541,7 @@ export default function Scheduler({
               <p className="text-sm text-stone-600 mb-1">Conferma</p>
               <div className="flex flex-wrap gap-2">
                 <button className={chip(!transfer)} onClick={() => setTransfer(false)}>
-                  Conferma subito
+                  Prenota subito
                 </button>
                 <button className={chip(transfer)} onClick={() => setTransfer(true)}>
                   Chiedi il bonifico
@@ -652,7 +652,7 @@ export default function Scheduler({
           {saving ? (
             <Loader2 className="w-4 h-4 animate-spin" />
           ) : instant ? (
-            contactEmail ? (transfer ? "Crea e invia le coordinate" : "Crea e invia la conferma") : "Crea l'appuntamento"
+            contactEmail ? (transfer ? "Crea e invia le coordinate" : "Crea e invia la prenotazione") : "Crea l'appuntamento"
           ) : moving ? (
             onMove ? "Continua" : "Sposta qui"
           ) : chosen.length > 1 ? (

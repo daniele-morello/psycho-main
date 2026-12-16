@@ -156,6 +156,9 @@ export const isOverdue = (b: Booking, now = Date.now()) => {
   return limit !== null && Date.parse(limit) <= now;
 };
 
+// Occupa l'orario ma non è ancora confermata.
+export const isTentative = (s: BookingStatus) => s === "proposed" || s === "pending" || s === "awaiting_payment";
+
 const isHeld = (b: Booking) => b.status === "confirmed" || b.status === "paid";
 export const isDone = (b: Booking, now: number) => isHeld(b) && Date.parse(b.ends_at) <= now;
 export const isToPay = (b: Booking, now: number) => isDone(b, now) && b.status === "confirmed" && !b.payment_waived;
@@ -172,6 +175,12 @@ export function bookingTodo(list: Booking[], now = Date.now()) {
 }
 
 export type CalendarInterval = { start: string; end: string };
+export type CalendarBooking = CalendarInterval & {
+  id: string;
+  name: string; // nome e cognome del paziente
+  status: BookingStatus;
+  mode: Booking["mode"];
+};
 export type CalendarData = {
   google: "ok" | "not_configured" | "error";
   busy: CalendarInterval[]; // impegni Google: solo occupato, nessun titolo
@@ -184,7 +193,7 @@ export type CalendarData = {
   };
   hours: { weekday: number; start: string; end: string }[];
   blocks: (CalendarInterval & { label: string | null })[];
-  bookings: (CalendarInterval & { id: string; ref: string; status: BookingStatus; mode: Booking["mode"] })[];
+  bookings: CalendarBooking[];
 };
 
 const BOOKING_COLUMNS =
@@ -194,6 +203,22 @@ const BOOKING_COLUMNS =
   "first:first_booking_id(name,surname,email,phone)";
 
 const PAGE = 500;
+const ACTIVE_STATUSES: BookingStatus[] = ["pending", "proposed", "awaiting_payment", "confirmed", "paid"];
+const calendarBooking = (b: Pick<Booking, "id" | "name" | "surname" | "starts_at" | "ends_at" | "status" | "mode">): CalendarBooking => ({
+  id: b.id,
+  name: `${b.name} ${b.surname}`,
+  start: b.starts_at,
+  end: b.ends_at,
+  status: b.status,
+  mode: b.mode,
+});
+
+// Destinatario di un'email: l'indirizzo lo legge il server dalla richiesta o
+// dalla prenotazione.
+export type MailTarget = { id: string } | { booking_id: string };
+export type MailContent = { heading: string; subject: string; text: string };
+
+export type AdminUser = { id: string; email: string; you: boolean; active: boolean };
 
 type BookingRowWithFirst = Booking & {
   first: Pick<Booking, "name" | "surname" | "email" | "phone"> | null;
@@ -212,8 +237,11 @@ export type RequestsApi = {
   list(): Promise<ContactRequest[]>;
   countNew(): Promise<number>;
   setStatus(id: string, status: RequestStatus): Promise<void>;
-  // Invia la risposta dalla casella dello studio; il testo non viene salvato.
-  reply(id: string, text: string): Promise<{ code?: string }>;
+  // Invia dalla casella dello studio; il testo non viene salvato.
+  sendMail(target: MailTarget, mail: MailContent): Promise<{ code?: string }>;
+  listAdmins(): Promise<AdminUser[]>;
+  inviteAdmin(email: string): Promise<{ code?: string }>;
+  removeAdmin(id: string): Promise<{ code?: string }>;
   remove(id: string): Promise<void>;
   countExpired(): Promise<number>;
   deleteExpired(): Promise<number>;
@@ -234,6 +262,7 @@ export type RequestsApi = {
     details?: TransferDetails,
   ): Promise<{ code?: string }>;
   calendar(from: string, to: string): Promise<CalendarData>;
+  bookingsBetween(from: string, to: string): Promise<CalendarBooking[]>;
   // email: solo se il paziente non l'aveva ancora e la seduta è online.
   schedule(
     id: string,
@@ -243,7 +272,7 @@ export type RequestsApi = {
     email?: string,
   ): Promise<{ code?: string }>;
   move(id: string, start: string, allowOverlap: boolean): Promise<{ code?: string }>;
-  createBooking(input: NewBooking): Promise<{ code?: string }>;
+  createBooking(input: NewBooking): Promise<{ code?: string; id?: string }>;
 };
 
 async function invokeFunction(
@@ -273,7 +302,27 @@ const COLUMNS =
   "id,created_at,name,surname,email,phone,service,consultation_mode,preferred_time,message,status,status_changed_at";
 
 export function supabaseApi(client: SupabaseClient): RequestsApi {
+  // Appuntamenti attivi del periodo, con il nome del paziente.
+  const bookingsBetween = async (from: string, to: string): Promise<CalendarBooking[]> => {
+    const all: CalendarBooking[] = [];
+    for (;;) {
+      const { data, error } = await client
+        .from("bookings")
+        .select("id,starts_at,ends_at,mode,status,name,surname,first:first_booking_id(name,surname)")
+        .in("status", ACTIVE_STATUSES)
+        .lt("starts_at", to)
+        .gt("ends_at", from)
+        .order("starts_at", { ascending: true })
+        .order("id", { ascending: true })
+        .range(all.length, all.length + PAGE - 1);
+      if (error) throw error;
+      const page = (data ?? []) as unknown as (Booking & { first: Pick<Booking, "name" | "surname"> | null })[];
+      all.push(...page.map((b) => calendarBooking({ ...b, ...(b.first ?? {}) })));
+      if (page.length < PAGE) return all;
+    }
+  };
   return {
+    bookingsBetween,
     async list() {
       const { data, error } = await client
         .from("contact_requests")
@@ -296,9 +345,25 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       const { error } = await client.from("contact_requests").update({ status }).eq("id", id);
       if (error) throw error;
     },
-    async reply(id, text) {
+    async sendMail(target, mail) {
       // Eseguita in Irlanda, come il database: il testo non passa da server fuori UE.
-      const { code } = await invokeFunction(client, "reply-request?forceFunctionRegion=eu-west-1", { id, text });
+      const { code } = await invokeFunction(client, "reply-request?forceFunctionRegion=eu-west-1", {
+        ...target,
+        ...mail,
+      });
+      return { code };
+    },
+    async listAdmins() {
+      const { code, data } = await invokeFunction(client, "manage-admins", { action: "list" });
+      if (code) throw new Error(code);
+      return (data as { admins: AdminUser[] }).admins;
+    },
+    async inviteAdmin(email) {
+      const { code } = await invokeFunction(client, "manage-admins", { action: "invite", email });
+      return { code };
+    },
+    async removeAdmin(id) {
+      const { code } = await invokeFunction(client, "manage-admins", { action: "remove", id });
       return { code };
     },
     async remove(id) {
@@ -420,9 +485,10 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       return { code };
     },
     async calendar(from, to) {
+      // Prima gli orari (che fanno anche scadere le prenotazioni superate), poi i nomi.
       const { code, data } = await invokeManage(client, { action: "calendar", from, to });
       if (code) throw new Error(code);
-      return data as CalendarData;
+      return { ...(data as CalendarData), bookings: await bookingsBetween(from, to) };
     },
     async schedule(id, mode, starts, allowOverlap, email) {
       const { code } = await invokeManage(client, { action: "schedule", id, mode, starts, allow_overlap: allowOverlap, email });
@@ -433,8 +499,8 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       return { code };
     },
     async createBooking(input) {
-      const { code } = await invokeManage(client, { action: "create", ...input });
-      return { code };
+      const { code, data } = await invokeManage(client, { action: "create", ...input });
+      return { code, id: (data as { id?: string } | undefined)?.id };
     },
   };
 }
@@ -515,6 +581,7 @@ export function demoApi(): RequestsApi {
       label: "Ferie",
     },
   ];
+  let admins: AdminUser[] = [{ id: "a1", email: "studio@example.com", you: true, active: true }];
   let payment: PaymentSettings = {
     online_price_cents: 7000,
     payment_window_hours: 48,
@@ -550,7 +617,7 @@ export function demoApi(): RequestsApi {
     bank_iban: null,
     ...b,
   });
-  const ACTIVE: BookingStatus[] = ["pending", "proposed", "awaiting_payment", "confirmed", "paid"];
+  const ACTIVE = ACTIVE_STATUSES;
   const overlaps = (start: number, end: number, skipId?: string) =>
     bookings.some(
       (x) => x.id !== skipId && ACTIVE.includes(x.status) && Date.parse(x.starts_at) < end && start < Date.parse(x.ends_at),
@@ -621,8 +688,13 @@ export function demoApi(): RequestsApi {
           .map((b) => ({ start: b.starts_at, end: b.ends_at, label: b.label })),
         bookings: bookings
           .filter((b) => ACTIVE.includes(b.status) && Date.parse(b.starts_at) < t && Date.parse(b.ends_at) > f)
-          .map((b) => ({ id: b.id, ref: b.ref, start: b.starts_at, end: b.ends_at, status: b.status, mode: b.mode })),
+          .map(calendarBooking),
       };
+    },
+    async bookingsBetween(from, to) {
+      return bookings
+        .filter((b) => ACTIVE.includes(b.status) && b.starts_at < to && b.ends_at > from)
+        .map(calendarBooking);
     },
     async schedule(id, mode, starts, allowOverlap, email) {
       const b = bookings.find((x) => x.id === id);
@@ -664,10 +736,11 @@ export function demoApi(): RequestsApi {
       const ids = input.patient_ids ?? [];
       const contact = { ...(input.email && { email: input.email }), ...(input.phone && { phone: input.phone }) };
       bookings = bookings.map((x) => (ids.includes(x.first_booking_id ?? x.id) ? { ...x, ...contact } : x));
+      const id = crypto.randomUUID();
       bookings = [
         ...bookings,
         demoBooking({
-          id: crypto.randomUUID(),
+          id,
           ref: Math.random().toString(16).slice(2, 8).toUpperCase(),
           status: input.transfer ? "awaiting_payment" : "confirmed",
           mode: input.mode,
@@ -686,7 +759,7 @@ export function demoApi(): RequestsApi {
           payment_deadline: input.transfer ? new Date(Date.now() + payment.payment_window_hours * 3_600_000).toISOString() : null,
         }),
       ];
-      return {};
+      return { id };
     },
     async move(id, start, allowOverlap) {
       const b = bookings.find((x) => x.id === id);
@@ -786,8 +859,20 @@ export function demoApi(): RequestsApi {
     async list() {
       return rows.map((r) => ({ ...r }));
     },
-    async reply() {
+    async sendMail() {
       await new Promise((r) => setTimeout(r, 600));
+      return {};
+    },
+    async listAdmins() {
+      return admins.map((a) => ({ ...a }));
+    },
+    async inviteAdmin(email) {
+      if (admins.some((a) => a.you && a.email === email)) return { code: "already_you" };
+      if (!admins.some((a) => a.email === email)) admins = [...admins, { id: crypto.randomUUID(), email, you: false, active: false }];
+      return {};
+    },
+    async removeAdmin(id) {
+      admins = admins.filter((a) => a.id !== id);
       return {};
     },
     async countNew() {

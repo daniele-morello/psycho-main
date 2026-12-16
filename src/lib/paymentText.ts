@@ -17,17 +17,19 @@ export type PaymentTerms = {
 // IBAN scritto a gruppi di 4 per leggerlo meglio.
 export const formatIban = (iban: string) => iban.replace(/\s+/g, "").toUpperCase().replace(/(.{4})/g, "$1 ").trim();
 
-// Causale neutra: solo il codice della prenotazione. Nessun riferimento a
-// psicoterapia o salute, perché la causale resta negli estratti conto.
-export const transferReason = (ref: string) => `Prenotazione rif. ${ref}`;
+// Causale decisa dallo studio il 16/12/2026: parte fissa, modalità e paziente.
+// Resta negli estratti conto di chi paga e di chi riceve. Massimo 140 caratteri,
+// il limite dei bonifici.
+export const transferReason = (mode: "online" | "in_presenza", name: string, surname: string) =>
+  `Seduta di psicoterapia ${mode === "online" ? "online" : "in presenza"} ${`${name.trim()} ${surname.trim()}`.trim() || "Nome Cognome"}`.slice(0, 140);
 
 // Coordinate per il bonifico, una per riga. null se mancano.
-export function bankLines(t: Pick<PaymentTerms, "bank_holder" | "bank_iban">, ref: string): string[] | null {
+export function bankLines(t: Pick<PaymentTerms, "bank_holder" | "bank_iban">, reason: string): string[] | null {
   if (!t.bank_holder?.trim() || !t.bank_iban?.trim()) return null;
   return [
     `Intestatario: ${t.bank_holder.trim()}`,
     `IBAN: ${formatIban(t.bank_iban)}`,
-    `Causale: ${transferReason(ref)}`,
+    `Causale: ${reason}`,
   ];
 }
 

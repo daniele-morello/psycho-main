@@ -18,6 +18,7 @@ import {
   formatEuro,
   paymentDeadlineText,
   platformText,
+  transferReason,
   videoInstructionsText,
 } from "@/lib/paymentText";
 
@@ -171,10 +172,16 @@ export default function Payment({ api }: { api: RequestsApi }) {
             />
           </label>
         </div>
-        <p className="text-xs text-stone-500 -mt-2">
-          La causale che chiederai è neutra, solo «Prenotazione rif.» e il codice: nessun riferimento alla psicoterapia
-          negli estratti conto tuoi e del paziente.
-        </p>
+        <div className="text-sm">
+          <p className="text-stone-700 font-medium mb-2">Causale</p>
+          <p className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2">
+            Seduta di psicoterapia <em>modalità</em> <em>Nome Cognome</em>
+          </p>
+          <p className="text-xs text-stone-500 mt-1">
+            Si compila da sola: «in presenza» oppure «online», con nome e cognome del paziente. Resta scritta negli estratti
+            conto tuoi e del paziente.
+          </p>
+        </div>
 
         <label className="block text-sm">
           <span className="block text-stone-700 font-medium mb-2">Prezzo (€)</span>
@@ -257,7 +264,7 @@ export default function Payment({ api }: { api: RequestsApi }) {
         </p>
         <p>
           <strong>Coordinate:</strong>{" "}
-          {bankLines(terms, "ABC123")?.join(" · ") ?? "intestatario e IBAN non impostati"}
+          {bankLines(terms, transferReason("in_presenza", "", ""))?.join(" · ") ?? "intestatario e IBAN non impostati"}
           {terms.bank_iban && !ibanValid(terms.bank_iban) ? " (IBAN da controllare)" : ""}
         </p>
         <p>

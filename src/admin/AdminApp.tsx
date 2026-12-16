@@ -7,7 +7,9 @@ import Settings from "@/admin/Settings";
 import Blocks from "@/admin/Blocks";
 import Availability from "@/admin/Availability";
 import Payment from "@/admin/Payment";
-import Bookings from "@/admin/Bookings";
+import Admins from "@/admin/Admins";
+import Bookings, { type BookingFocus } from "@/admin/Bookings";
+import CalendarView from "@/admin/CalendarView";
 import Patients from "@/admin/Patients";
 import { bookingTodo, supabaseApi, type RequestsApi } from "@/admin/api";
 
@@ -26,7 +28,8 @@ function readRecoveryHash(): { access: string; refresh: string } | { error: true
   const params = new URLSearchParams(hash);
   const access = params.get("access_token");
   const refresh = params.get("refresh_token");
-  if (params.get("type") === "recovery" && access && refresh) return { access, refresh };
+  // "invite": primo accesso di una persona aggiunta dal tab «Accessi».
+  if (["recovery", "invite"].includes(params.get("type") ?? "") && access && refresh) return { access, refresh };
   if (params.get("error") || params.get("error_code")) return { error: true };
   return null;
 }
@@ -149,7 +152,7 @@ export function AdminApp({ client }: { client: SupabaseClient }) {
     setStage({
       kind: "signedOut",
       notice:
-        "Se l'indirizzo è quello dell'area riservata, riceverai un'email con un link per scegliere una nuova password. Il link vale per poco tempo: aprilo da questo computer.",
+        "Se l'indirizzo è quello dell'area riservata, riceverai un'email con un link per scegliere una nuova password. Il link vale per poco tempo: aprilo da questo dispositivo.",
     });
   };
 
@@ -397,8 +400,14 @@ export function Shell({
   api: RequestsApi;
   demo?: boolean;
 }) {
-  type Tab = "bookings" | "patients" | "requests" | "settings" | "blocks" | "availability" | "payment";
-  const [tab, setTab] = useState<Tab>("bookings");
+  type Tab = "calendar" | "admins" | "bookings" | "patients" | "requests" | "settings" | "blocks" | "availability" | "payment";
+  const [tab, setTab] = useState<Tab>("calendar");
+  const [focus, setFocus] = useState<BookingFocus | undefined>();
+  const go = (next: Tab, target?: BookingFocus) => {
+    setFocus(target);
+    setTab(next);
+    window.scrollTo(0, 0);
+  };
   const [todo, setTodo] = useState({ pending: 0, proposedDue: 0, linkMissing: 0, awaiting: 0, toPay: 0 });
   const [newRequests, setNewRequests] = useState(0);
 
@@ -438,6 +447,7 @@ export function Shell({
   }, [refreshTodo, refreshRequests]);
 
   const tabs: { id: Tab; label: string; badge?: number; hint?: string }[] = [
+    { id: "calendar", label: "Calendario" },
     { id: "bookings", label: "Prenotazioni", badge: todo.pending + todo.proposedDue + todo.linkMissing, hint: "da gestire" },
     { id: "patients", label: "Pazienti", badge: todo.toPay, hint: "sedute svolte da pagare" },
     { id: "requests", label: "Richieste", badge: newRequests, hint: "nuove" },
@@ -445,9 +455,10 @@ export function Shell({
     { id: "blocks", label: "Blocchi" },
     { id: "availability", label: "Disponibilità" },
     { id: "payment", label: "Pagamento e disdetta" },
+    { id: "admins", label: "Accessi" },
   ];
   const tabClass = (active: boolean) =>
-    "px-3 py-1.5 rounded-full text-sm inline-flex items-center gap-1.5 " +
+    "px-3 py-1.5 rounded-full text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 " +
     (active ? "bg-white text-sage-800" : "text-sage-100 hover:text-white");
   const todoText = [
     todo.pending > 0 ? `${todo.pending} ${todo.pending === 1 ? "prenotazione da confermare" : "prenotazioni da confermare"}` : "",
@@ -468,9 +479,9 @@ export function Shell({
             Area riservata
             {demo && <span className="ml-2 text-xs bg-clay-400 text-white rounded px-2 py-0.5">DEMO – dati inventati</span>}
           </p>
-          <nav className="flex flex-wrap items-center gap-1 order-3 lg:order-none w-full lg:w-auto" aria-label="Sezioni">
+          <nav className="flex md:flex-wrap items-center gap-1 order-3 w-full overflow-x-auto" aria-label="Sezioni">
             {tabs.map((t) => (
-              <button key={t.id} onClick={() => setTab(t.id)} aria-pressed={tab === t.id} className={tabClass(tab === t.id)}>
+              <button key={t.id} onClick={() => go(t.id)} aria-pressed={tab === t.id} className={tabClass(tab === t.id)}>
                 {t.label}
                 {t.badge ? (
                   <span
@@ -493,14 +504,20 @@ export function Shell({
         <div className="bg-clay-100 border-b border-clay-200 text-sm">
           <div className="max-w-6xl mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2">
             <span>Da fare: {todoText.join(" · ")}.</span>
-            <button onClick={() => setTab("bookings")} className="underline underline-offset-2">
+            <button onClick={() => go("bookings")} className="underline underline-offset-2">
               Vai alle prenotazioni
             </button>
           </div>
         </div>
       )}
-      {tab === "bookings" ? (
-        <Bookings api={api} onChange={() => void refreshTodo()} />
+      {tab === "calendar" ? (
+        <CalendarView
+          api={api}
+          onOpen={(id) => go("bookings", { open: id })}
+          onNew={(at) => go("bookings", { create: true, at })}
+        />
+      ) : tab === "bookings" ? (
+        <Bookings api={api} focus={focus} onChange={() => void refreshTodo()} />
       ) : tab === "patients" ? (
         <Patients api={api} onChange={() => void refreshTodo()} />
       ) : tab === "requests" ? (
@@ -511,6 +528,8 @@ export function Shell({
         <Blocks api={api} />
       ) : tab === "availability" ? (
         <Availability api={api} />
+      ) : tab === "admins" ? (
+        <Admins api={api} />
       ) : (
         <Payment api={api} />
       )}

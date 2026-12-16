@@ -1,0 +1,104 @@
+// Email scritte dalla professionista, inviate dalla casella dello studio su Aruba
+// (non da Resend), con la stessa veste grafica della «Richiesta ricevuta» di
+// send-confirmation-email.
+//
+// PRIVACY: il testo non viene salvato nel database né scritto nei log. Una copia
+// arriva alla casella dello studio.
+//
+// Segreto necessario: ARUBA_SMTP_PASSWORD, la password della casella.
+
+import nodemailer from "npm:nodemailer@10.6.7";
+import { escapeHtml, THERAPIST_EMAIL } from "./email.ts";
+
+const SMTP_HOST = "smtps.aruba.it";
+const SMTP_PORT = 465; // Supabase blocca le porte 25 e 587
+const SENDER_NAME = "Dr.ssa Jerarda Damaris Ceglia";
+
+// Una riga vuota separa i paragrafi; gli a capo semplici restano tali.
+const paragraphs = (text: string) =>
+  text
+    .replace(/\r\n/g, "\n")
+    .split(/\n{2,}/)
+    .filter((p) => p.trim())
+    .map(
+      (p) =>
+        `<p style="color:#4a3f35;font-size:16px;line-height:1.6;margin:0 0 16px;overflow-wrap:anywhere;">${
+          escapeHtml(p.trim()).replaceAll("\n", "<br/>")
+        }</p>`,
+    )
+    .join("\n      ");
+
+export type StudioButton = { label: string; url: string };
+
+export function studioHtml(heading: string, text: string, button?: StudioButton): string {
+  const link = button
+    ? `<p style="text-align:center;margin:24px 0;"><a href="${
+      escapeHtml(button.url)
+    }" style="display:inline-block;background:#3b5440;color:#ffffff;text-decoration:none;border-radius:999px;padding:12px 28px;font-size:16px;">${
+      escapeHtml(button.label)
+    }</a></p>`
+    : "";
+  return `<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+<body style="margin:0;padding:0;background:#f5f1ec;font-family:Georgia,'Times New Roman',serif;">
+  <div style="max-width:560px;margin:40px auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e6d4c3;">
+    <div style="background:#3b5440;padding:40px 32px;text-align:center;">
+      <h1 style="color:#f4f7f4;margin:0;font-size:26px;font-weight:400;">${escapeHtml(heading)}</h1>
+      <p style="color:#a3bba6;margin:8px 0 0;font-size:14px;letter-spacing:0.5px;">Studio di Psicoterapia — Dr.ssa Jerarda Damaris Ceglia</p>
+    </div>
+    <div style="padding:40px 32px;">
+      ${paragraphs(text)}
+      ${link}
+    </div>
+    <div style="padding:20px 32px;background:#faf6f1;text-align:center;">
+      <p style="color:#a89684;font-size:12px;margin:0;">Per qualsiasi domanda puoi rispondere a questa email o scrivere a ${THERAPIST_EMAIL}</p>
+    </div>
+  </div>
+</body></html>`;
+}
+
+// Invia e restituisce null, oppure il codice dell'errore.
+export async function sendStudioMail(mail: {
+  to: string;
+  subject: string;
+  heading: string;
+  text: string;
+  button?: StudioButton;
+  copy: boolean; // copia nascosta alla casella dello studio
+}): Promise<string | null> {
+  const password = Deno.env.get("ARUBA_SMTP_PASSWORD");
+  if (!password) return "mail_not_configured";
+
+  const transport = nodemailer.createTransport({
+    host: SMTP_HOST,
+    port: SMTP_PORT,
+    secure: true,
+    auth: { user: THERAPIST_EMAIL, pass: password },
+    connectionTimeout: 15_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 30_000,
+    disableFileAccess: true,
+    disableUrlAccess: true,
+  });
+  try {
+    await transport.sendMail({
+      from: { name: SENDER_NAME, address: THERAPIST_EMAIL },
+      to: { name: "", address: mail.to },
+      ...(mail.copy && { bcc: { name: "", address: THERAPIST_EMAIL } }),
+      subject: mail.subject,
+      text: mail.button ? `${mail.text}\n\n${mail.button.label}: ${mail.button.url}` : mail.text,
+      html: studioHtml(mail.heading, mail.text, mail.button),
+    });
+    return null;
+  } catch (e) {
+    // Solo codici tecnici: il messaggio d'errore può contenere l'indirizzo.
+    const { code, responseCode } = e as { code?: string; responseCode?: number };
+    console.error(JSON.stringify({ event: "studio_mail_failed", code: code ?? "unknown", status: responseCode ?? null }));
+    if (code === "EAUTH") return "mail_auth";
+    if (code === "EENVELOPE") return "mail_rejected";
+    // Collegamento caduto: non si può sapere se il messaggio è partito.
+    return "mail_uncertain";
+  } finally {
+    transport.close();
+  }
+}

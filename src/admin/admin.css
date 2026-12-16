@@ -10,6 +10,15 @@
   }
 }
 
+/* Sotto i 16px l'iPhone ingrandisce la pagina quando si tocca un campo. */
+@media (max-width: 640px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 @layer utilities {
   /* Periodi bloccati nel calendario delle sedute. */
   .bg-stripes {

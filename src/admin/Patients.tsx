@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, Loader2, Mail, Phone, Search } from "lucide-react";
 import { isDone, isToPay, type Booking, type BookingAction, type RequestsApi } from "@/admin/api";
+import MailBox from "@/admin/MailBox";
+import { freeMail } from "@/admin/messages";
 import { buildPatients } from "@/admin/patientList";
 
 // Anagrafica dei pazienti: sedute fatte, pagate, da pagare e in programma.
@@ -49,6 +51,8 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
   const [open, setOpen] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [writing, setWriting] = useState<string | null>(null);
+  const [sent, setSent] = useState<{ key: string; text: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -150,6 +154,8 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                   onClick={() => {
                     setOpen(isOpen ? null : p.key);
                     setConfirmDelete(null);
+                    setWriting(null);
+                    setSent(null);
                   }}
                 >
                   <span className="flex items-center justify-between gap-2">
@@ -170,9 +176,15 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                   <div className="border-t border-stone-200 p-4 space-y-4">
                     <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-stone-600">
                       {p.email ? (
-                        <a href={`mailto:${p.email}`} className="inline-flex items-center gap-1 hover:text-stone-900">
-                          <Mail className="w-3.5 h-3.5" /> {p.email}
-                        </a>
+                        <button
+                          className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-stone-900 break-all text-left"
+                          onClick={() => {
+                            setSent(null);
+                            setWriting(p.key);
+                          }}
+                        >
+                          <Mail className="w-3.5 h-3.5 shrink-0" /> Scrivi a {p.email}
+                        </button>
                       ) : (
                         <span>Nessuna email</span>
                       )}
@@ -184,13 +196,33 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                       <span>Dal {dayFmt.format(new Date(p.sessions[p.sessions.length - 1].starts_at))}</span>
                     </div>
 
+                    {sent?.key === p.key && (
+                      <p role="status" className="text-sm text-sage-800 bg-sage-50 border border-sage-200 rounded-lg px-3 py-2">
+                        {sent.text}
+                      </p>
+                    )}
+                    {writing === p.key && (
+                      <MailBox
+                        api={api}
+                        target={{ booking_id: (p.sessions.find((b) => !b.first_booking_id && b.email) ?? p.sessions[0]).id }}
+                        to={p.email}
+                        who={`${p.name} ${p.surname}`}
+                        message={freeMail(p.name)}
+                        onClose={() => setWriting(null)}
+                        onSent={(text) => {
+                          setWriting(null);
+                          setSent({ key: p.key, text });
+                        }}
+                      />
+                    )}
+
                     <ul className="divide-y divide-stone-100">
                       {p.sessions.map((b) => (
                         <li key={b.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-sm">
                           <span>
                             {whenFmt.format(new Date(b.starts_at))}
                             <span className="block text-xs text-stone-500">
-                              {b.mode === "online" ? "online" : "in presenza"} · rif. {b.ref} ·{" "}
+                              {b.mode === "online" ? "online" : "in presenza"} ·{" "}
                               <span className={isToPay(b, now) ? "text-clay-800 font-medium" : ""}>{statusText(b, now)}</span>
                               {b.status === "paid" && b.paid_at ? ` il ${dayFmt.format(new Date(b.paid_at))}` : ""}
                             </span>

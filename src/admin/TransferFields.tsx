@@ -7,9 +7,11 @@ const inputClass =
 // «Pagamento e disdetta»; le modifiche valgono solo per questa richiesta.
 export default function TransferFields({
   value,
+  reason,
   onChange,
 }: {
   value: TransferDraft;
+  reason: string; // causale, composta da modalità e nome del paziente
   onChange: (value: TransferDraft) => void;
 }) {
   return (
@@ -48,9 +50,12 @@ export default function TransferFields({
           className={inputClass + " w-32"}
         />
       </label>
+      <div className="text-sm">
+        <p className="text-stone-700 font-medium mb-1">Causale</p>
+        <p className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 break-words">{reason}</p>
+      </div>
       <p className="text-xs text-stone-500">
-        Le modifiche valgono solo per questa richiesta: i dati del tab «Pagamento e disdetta» non cambiano. La causale è
-        neutra, solo «Prenotazione rif.» e il codice.
+        Le modifiche valgono solo per questa richiesta: i dati del tab «Pagamento e disdetta» non cambiano.
       </p>
     </div>
   );

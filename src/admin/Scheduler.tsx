@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import type { Booking, CalendarData, PaymentSettings, RequestsApi } from "@/admin/api";
+import { addDays, DAY, dayStart, hhmm, mondayOf, monthFmt, parseYmd, rome, toMin, TZ, weekdayOf, ymdText, type YMD } from "@/admin/dates";
 import { mainRoot, type Patient } from "@/admin/patientList";
 import { checkTransfer, transferDraft, type TransferDraft } from "@/admin/transfer";
 import TransferFields from "@/admin/TransferFields";
-import { computeSlots, zonedToUtc } from "../../supabase/functions/_shared/slots";
+import WeekGrid from "@/admin/WeekGrid";
+import { transferReason } from "@/lib/paymentText";
+import { zonedToUtc } from "../../supabase/functions/_shared/slots";
 import { closedHoliday } from "../../supabase/functions/_shared/holidays";
 import { emailError, personNameError, phoneError } from "@/lib/validation";
 
@@ -12,48 +15,9 @@ import { emailError, personNameError, phoneError } from "@/lib/validation";
 //
 // Mostra la settimana con: fasce libere negli orari di lavoro (cliccabili),
 // impegni del Google Calendar (solo "Occupato", senza titolo), periodi bloccati e
-// prenotazioni (solo codice). Giorno e ora si possono anche scrivere a mano.
+// appuntamenti con il nome. L'orario scelto si può trascinare; giorno e ora si possono anche scrivere a mano.
 // Si può scegliere anche un orario già occupato: prima di salvare un popup avvisa
 // e chiede conferma.
-
-const TZ = "Europe/Rome";
-const DAY = 86_400_000;
-const ROW = 22; // altezza di mezz'ora, in pixel
-const WEEKDAYS = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
-
-type YMD = { y: number; m: number; d: number };
-
-const partsFmt = new Intl.DateTimeFormat("en-CA", {
-  timeZone: TZ,
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
-function rome(ms: number) {
-  const p = Object.fromEntries(partsFmt.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
-  return { y: +p.year, m: +p.month, d: +p.day, minutes: +p.hour * 60 + +p.minute };
-}
-const addDays = ({ y, m, d }: YMD, n: number): YMD => {
-  const t = new Date(Date.UTC(y, m - 1, d + n));
-  return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() };
-};
-const weekdayOf = ({ y, m, d }: YMD) => ((new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7) + 1;
-const mondayOf = (day: YMD) => addDays(day, 1 - weekdayOf(day));
-const pad = (n: number) => String(n).padStart(2, "0");
-const ymdText = ({ y, m, d }: YMD) => `${y}-${pad(m)}-${pad(d)}`;
-const parseYmd = (s: string): YMD | null => {
-  const r = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  return r ? { y: +r[1], m: +r[2], d: +r[3] } : null;
-};
-const toMin = (t: string) => {
-  const [h, m] = t.split(":").map(Number);
-  return h * 60 + m;
-};
-const hhmm = (min: number) => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
-const dayStart = (day: YMD) => zonedToUtc(day.y, day.m, day.d, 0, TZ);
 
 const longFmt = new Intl.DateTimeFormat("it-IT", {
   timeZone: TZ,
@@ -64,7 +28,6 @@ const longFmt = new Intl.DateTimeFormat("it-IT", {
   hour: "2-digit",
   minute: "2-digit",
 });
-const monthFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, month: "long", year: "numeric" });
 
 const MAX_MATCHES = 6;
 const sameName = (a: Patient, b: Patient) =>
@@ -90,7 +53,7 @@ function check(start: number, minutes: number, data: CalendarData | null, skipId
     const hit = (a: { start: string; end: string }) => Date.parse(a.start) < end && start < Date.parse(a.end);
     const others = data.bookings.filter((b) => b.id !== skipId && hit(b));
     booked = others.length > 0;
-    others.forEach((b) => occupied.push(`c'è già la prenotazione rif. ${b.ref}`));
+    others.forEach((b) => occupied.push(`c'è già ${b.name}`));
     if (data.busy.some(hit)) occupied.push("impegno nel tuo calendario");
     const block = data.blocks.find(hit);
     if (block) occupied.push(`periodo bloccato${block.label ? ` (${block.label})` : ""}`);
@@ -111,6 +74,7 @@ export default function Scheduler({
   booking,
   moving,
   suggestFrom,
+  startAt,
   patients = [],
   payment = null,
   onDone,
@@ -120,9 +84,11 @@ export default function Scheduler({
   booking?: Booking; // una prenotazione del paziente; assente = nuovo appuntamento
   moving?: Booking; // se presente: si sposta questa seduta proposta
   suggestFrom?: string; // ISO: si propone la stessa ora una settimana dopo
+  startAt?: number; // orario cliccato nel calendario
   patients?: Patient[]; // già in elenco, per compilare i dati con un clic
   payment?: PaymentSettings | null; // coordinate e prezzo di partenza del bonifico
-  onDone: (message: string) => void;
+  // created: appuntamento nuovo; mail = va avvisato il paziente via email
+  onDone: (message: string, created?: { id: string; mail: boolean }) => void;
   onClose: () => void;
 }) {
   // Senza prenotazione di partenza si crea il primo appuntamento di un paziente.
@@ -132,9 +98,9 @@ export default function Scheduler({
       const r = rome(moving ? Date.parse(moving.starts_at) : Date.parse(suggestFrom!) + 7 * DAY);
       return { day: { y: r.y, m: r.m, d: r.d }, time: hhmm(r.minutes) };
     }
-    const r = rome(Date.now() + DAY);
-    return { day: { y: r.y, m: r.m, d: r.d }, time: "09:00" };
-  }, [moving, suggestFrom]);
+    const r = rome(startAt ?? Date.now() + DAY);
+    return { day: { y: r.y, m: r.m, d: r.d }, time: startAt ? hhmm(r.minutes) : "09:00" };
+  }, [moving, suggestFrom, startAt]);
   const [patient, setPatient] = useState({ name: "", surname: "", email: "", phone: "" });
   const [linked, setLinked] = useState<Patient | null>(null); // paziente già in elenco
   const matches = linked
@@ -157,6 +123,7 @@ export default function Scheduler({
   const selectedLabel = `${person.name} ${person.surname}`.trim();
 
   const [week, setWeek] = useState<YMD>(() => mondayOf(initial.day));
+  const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(week, i)), [week]);
   const [weekData, setWeekData] = useState<CalendarData | null>(null);
   const [weekError, setWeekError] = useState("");
   const [date, setDate] = useState(ymdText(initial.day));
@@ -275,7 +242,7 @@ export default function Scheduler({
     setSaving(true);
     setError("");
     const iso = chosen.map((o) => new Date(o.start).toISOString());
-    const result = creating
+    const result: { code?: string; id?: string } = creating
       ? await api.createBooking({
           name: patient.name.trim(),
           surname: patient.surname.trim(),
@@ -315,9 +282,8 @@ export default function Scheduler({
     }
     if (creating) {
       onDone(
-        transfer
-          ? "Appuntamento creato: è in «In attesa di bonifico». Invia le coordinate al paziente."
-          : "Appuntamento creato e confermato. Usa «Scrivi la conferma» per avvisare il paziente.",
+        "Appuntamento creato.",
+        result.id ? { id: result.id, mail: !!patient.email.trim() } : undefined,
       );
       return;
     }
@@ -327,7 +293,7 @@ export default function Scheduler({
           ? "Seduta spostata. Resta da confermare."
           : moving.status === "pending"
             ? "Richiesta spostata al nuovo orario. Resta da confermare: avvisa la persona del cambio."
-            : "Appuntamento spostato. Avvisa la persona del nuovo orario con «Scrivi il nuovo orario»."
+            : "Appuntamento spostato. L'email per avvisare la persona è pronta qui sotto, nella sua scheda."
         : chosen.length === 1
           ? "Seduta proposta. La troverai tra le cose da confermare una settimana prima."
           : `${chosen.length} sedute proposte. Ognuna comparirà tra le cose da confermare una settimana prima.`,
@@ -350,7 +316,7 @@ export default function Scheduler({
           </h3>
           <p className="text-xs text-stone-600">
             {booking ? `${booking.name} ${booking.surname} · ` : moving ? `${moving.name} ${moving.surname} · ` : ""}
-            Clicca un orario nel calendario oppure scrivi giorno e ora a mano. Se è già occupato ti avviso prima di
+            Clicca un orario nel calendario, trascina quello scelto oppure scrivi giorno e ora a mano. Se è già occupato ti avviso prima di
             salvare.
           </p>
         </div>
@@ -424,21 +390,37 @@ export default function Scheduler({
         </div>
       )}
 
-      <WeekGrid
-        week={week}
-        data={weekData}
-        error={weekError}
-        selected={starts}
-        selectedLabel={selectedLabel}
-        movingId={moving?.id}
-        onPrev={() => setWeek((w) => addDays(w, -7))}
-        onNext={() => setWeek((w) => addDays(w, 7))}
-        onPick={(ms) => {
-          const r = rome(ms);
-          setDate(ymdText(r));
-          setTime(hhmm(r.minutes));
-        }}
-      />
+      <div className="rounded-lg border border-stone-200 bg-white">
+        <div className="flex items-center justify-between px-2 py-1 border-b border-stone-200">
+          <button onClick={() => setWeek((w) => addDays(w, -7))} className="p-2 text-stone-600 hover:text-stone-900" aria-label="Settimana precedente">
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          <p className="text-sm font-medium first-letter:uppercase">{monthFmt.format(new Date(dayStart(week) + 3 * DAY))}</p>
+          <button onClick={() => setWeek((w) => addDays(w, 7))} className="p-2 text-stone-600 hover:text-stone-900" aria-label="Settimana successiva">
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </div>
+        {weekError ? (
+          <p className="p-4 text-sm text-red-700">{weekError}</p>
+        ) : !weekData ? (
+          <div className="flex justify-center py-16">
+            <Loader2 className="w-5 h-5 animate-spin text-sage-600" />
+          </div>
+        ) : (
+          <WeekGrid
+            days={days}
+            data={weekData}
+            selected={starts}
+            selectedLabel={selectedLabel}
+            movingId={moving?.id}
+            onPick={(ms) => {
+              const r = rome(ms);
+              setDate(ymdText(r));
+              setTime(hhmm(r.minutes));
+            }}
+          />
+        )}
+      </div>
 
       <div className="grid sm:grid-cols-2 gap-3">
         <label className="text-sm">
@@ -510,7 +492,11 @@ export default function Scheduler({
               </div>
               {transfer && (
                 <div className="mt-3">
-                  <TransferFields value={transferValue} onChange={setTransferEdit} />
+                  <TransferFields
+                    value={transferValue}
+                    reason={transferReason(mode, patient.name, patient.surname)}
+                    onChange={setTransferEdit}
+                  />
                 </div>
               )}
             </div>
@@ -607,8 +593,11 @@ export default function Scheduler({
       ) : creating ? (
         <p className="text-xs text-stone-600">
           {transfer
-            ? "L'appuntamento va in «In attesa di bonifico»: da lì invii le coordinate e lo confermi quando arriva il bonifico."
-            : "L'appuntamento viene creato già confermato. Dopo potrai fissare le sedute successive."}
+            ? "L'appuntamento va in «In attesa di bonifico»: lo confermi quando arriva il bonifico."
+            : "L'appuntamento viene creato già confermato."}{" "}
+          {patient.email.trim()
+            ? `${transfer ? "Le coordinate" : "La conferma"} per email ${transfer ? "partono" : "parte"} subito, a ${patient.email.trim()}.`
+            : "Senza email il paziente non riceve nulla: avvisalo tu."}
         </p>
       ) : (
         <p className="text-xs text-stone-600">
@@ -640,7 +629,7 @@ export default function Scheduler({
           {saving ? (
             <Loader2 className="w-4 h-4 animate-spin" />
           ) : creating ? (
-            "Crea l'appuntamento"
+            patient.email.trim() ? (transfer ? "Crea e invia le coordinate" : "Crea e invia la conferma") : "Crea l'appuntamento"
           ) : moving ? (
             "Sposta qui"
           ) : chosen.length > 1 ? (
@@ -730,265 +719,3 @@ function OccupiedDialog({
   );
 }
 
-function WeekGrid({
-  week,
-  data,
-  error,
-  selected,
-  selectedLabel,
-  movingId,
-  onPrev,
-  onNext,
-  onPick,
-}: {
-  week: YMD;
-  data: CalendarData | null;
-  error: string;
-  selected: number[];
-  selectedLabel: string; // vuoto finché non si scrive il nome
-  movingId?: string;
-  onPrev: () => void;
-  onNext: () => void;
-  onPick: (ms: number) => void;
-}) {
-  const days = Array.from({ length: 7 }, (_, i) => addDays(week, i));
-
-  // Ore mostrate: almeno 8-20, allargate agli orari di lavoro.
-  let first = 8 * 60;
-  let last = 20 * 60;
-  for (const h of data?.hours ?? []) {
-    first = Math.min(first, Math.floor(toMin(h.start) / 60) * 60);
-    last = Math.max(last, Math.ceil(toMin(h.end) / 60) * 60);
-  }
-  const height = ((last - first) / 30) * ROW;
-
-  const free = useMemo(() => {
-    if (!data) return [];
-    const from = dayStart(week);
-    const unavailable = [...data.busy, ...data.blocks, ...data.bookings.filter((b) => b.id !== movingId)].map((x) => ({
-      start: Date.parse(x.start),
-      end: Date.parse(x.end),
-    }));
-    return computeSlots({
-      now: from,
-      timezone: TZ,
-      sessionMinutes: data.settings.session_minutes,
-      bufferMinutes: data.settings.buffer_minutes,
-      minNoticeHours: 0,
-      maxDaysAhead: 6,
-      hours: data.hours,
-      unavailable,
-      closedHolidays: data.settings.closed_holidays ?? [],
-      patronDay: data.settings.patron_day,
-    }).filter((s) => s > Date.now());
-  }, [data, week, movingId]);
-
-  // Parte di un intervallo che cade in quel giorno, in minuti locali.
-  const place = (day: YMD, startMs: number, endMs: number) => {
-    const ds = dayStart(day);
-    const de = dayStart(addDays(day, 1));
-    const s = Math.max(startMs, ds);
-    const e = Math.min(endMs, de);
-    if (e <= s) return null;
-    const sm = rome(s).minutes;
-    const em = e >= de ? 24 * 60 : rome(e).minutes;
-    const top = Math.max(sm, first);
-    const bottom = Math.min(em, last);
-    if (bottom <= top) return null;
-    return { top: ((top - first) / 30) * ROW, height: Math.max(((bottom - top) / 30) * ROW, 14) };
-  };
-
-  // Clic su un punto qualsiasi del giorno (anche occupato): la mezz'ora cliccata.
-  const pickAt = (day: YMD) => (e: MouseEvent<HTMLDivElement>) => {
-    const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
-    const min = Math.min(last - 30, first + Math.floor(y / ROW) * 30);
-    onPick(zonedToUtc(day.y, day.m, day.d, min, TZ));
-  };
-
-  // Due prenotazioni nello stesso orario si mostrano affiancate.
-  const lane = (b: CalendarData["bookings"][number], i: number, list: CalendarData["bookings"]) => {
-    const hit = (x: typeof b) => Date.parse(x.start) < Date.parse(b.end) && Date.parse(b.start) < Date.parse(x.end);
-    if (list.slice(0, i).some(hit)) return { left: "50%" };
-    return list.slice(i + 1).some(hit) ? { right: "50%" } : {};
-  };
-
-  const sessionMs = (data?.settings.session_minutes ?? 50) * 60_000;
-  const today = rome(Date.now());
-
-  return (
-    <div className="rounded-lg border border-stone-200 bg-white">
-      <div className="flex items-center justify-between px-3 py-2 border-b border-stone-200">
-        <button onClick={onPrev} className="p-1 text-stone-600 hover:text-stone-900" aria-label="Settimana precedente">
-          <ChevronLeft className="w-4 h-4" />
-        </button>
-        <p className="text-sm font-medium first-letter:uppercase">
-          {monthFmt.format(new Date(dayStart(week) + 3 * DAY))}
-        </p>
-        <button onClick={onNext} className="p-1 text-stone-600 hover:text-stone-900" aria-label="Settimana successiva">
-          <ChevronRight className="w-4 h-4" />
-        </button>
-      </div>
-
-      <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 py-2 text-[11px] text-stone-600 border-b border-stone-100">
-        <Legend className="border border-dashed border-sage-500 bg-sage-50" text="Libero" />
-        <Legend className="bg-stone-300" text="Occupato nel tuo calendario" />
-        <Legend className="bg-stripes border border-stone-300" text="Bloccato" />
-        <Legend className="bg-clay-200" text="Prenotazione" />
-        <Legend className="bg-sage-700" text="Scelta" />
-      </div>
-
-      {error ? (
-        <p className="p-4 text-sm text-red-700">{error}</p>
-      ) : !data ? (
-        <div className="flex justify-center py-16">
-          <Loader2 className="w-5 h-5 animate-spin text-sage-600" />
-        </div>
-      ) : (
-        <>
-          {data.google !== "ok" && (
-            <p className="px-3 py-2 text-xs text-clay-800 bg-clay-50">
-              Il tuo Google Calendar non è leggibile in questo momento: gli impegni personali non sono mostrati.
-            </p>
-          )}
-          <div className="overflow-x-auto overflow-y-hidden">
-            <div className="flex min-w-[560px] pb-2">
-              <div className="w-12 shrink-0 pt-10">
-                <div className="relative" style={{ height }}>
-                  {Array.from({ length: (last - first) / 60 + 1 }, (_, i) => (
-                    <span
-                      key={i}
-                      className="absolute right-1 -translate-y-1/2 text-[10px] text-stone-400"
-                      style={{ top: i * 2 * ROW }}
-                    >
-                      {pad(first / 60 + i)}:00
-                    </span>
-                  ))}
-                </div>
-              </div>
-              {days.map((day) => {
-                const wd = weekdayOf(day);
-                const holiday = closedHoliday(day.y, day.m, day.d, data.settings.closed_holidays ?? [], data.settings.patron_day);
-                const isToday = day.y === today.y && day.m === today.m && day.d === today.d;
-                return (
-                  <div key={ymdText(day)} className="flex-1 min-w-0 border-l border-stone-100">
-                    <div className={"h-10 px-1 text-center text-xs leading-tight pt-1 " + (isToday ? "text-sage-800 font-semibold" : "text-stone-600")}>
-                      {WEEKDAYS[wd - 1]} {day.d}
-                      {holiday && <span className="block text-[10px] text-clay-800 truncate" title={holiday}>festivo</span>}
-                    </div>
-                    <div className="relative cursor-pointer" style={{ height }} onClick={pickAt(day)}>
-                      {Array.from({ length: (last - first) / 30 }, (_, i) => (
-                        <div
-                          key={i}
-                          className={"absolute inset-x-0 " + (i % 2 ? "border-t border-stone-50" : "border-t border-stone-100")}
-                          style={{ top: i * ROW }}
-                        />
-                      ))}
-                      {data.hours
-                        .filter((h) => h.weekday === wd && !holiday)
-                        .map((h, i) => {
-                          const pos = place(day, zonedToUtc(day.y, day.m, day.d, toMin(h.start), TZ), zonedToUtc(day.y, day.m, day.d, toMin(h.end), TZ));
-                          return pos && <div key={`w${i}`} className="absolute inset-x-0 bg-sage-50/60" style={pos} />;
-                        })}
-                      {data.busy.map((b, i) => {
-                        const pos = place(day, Date.parse(b.start), Date.parse(b.end));
-                        return (
-                          pos && (
-                            <div key={`g${i}`} className="absolute inset-x-0.5 rounded bg-stone-300/90 text-[10px] text-stone-700 px-1 overflow-hidden" style={pos}>
-                              Occupato
-                            </div>
-                          )
-                        );
-                      })}
-                      {data.blocks.map((b, i) => {
-                        const pos = place(day, Date.parse(b.start), Date.parse(b.end));
-                        return (
-                          pos && (
-                            <div key={`k${i}`} className="absolute inset-x-0.5 rounded bg-stripes border border-stone-300 text-[10px] text-stone-700 px-1 overflow-hidden" style={pos}>
-                              {b.label || "Bloccato"}
-                            </div>
-                          )
-                        );
-                      })}
-                      {data.bookings
-                        .filter((b) => b.id !== movingId)
-                        .map((b, i, list) => {
-                          const pos = place(day, Date.parse(b.start), Date.parse(b.end));
-                          return (
-                            pos && (
-                              <button
-                                key={b.id}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onPick(Date.parse(b.start));
-                                }}
-                                className={
-                                  "absolute inset-x-0.5 rounded text-[10px] px-1 text-left align-top overflow-hidden " +
-                                  (b.status === "proposed" || b.status === "pending"
-                                    ? "bg-clay-100 border border-dashed border-clay-400 text-clay-900"
-                                    : "bg-clay-200 text-clay-900")
-                                }
-                                style={{ ...pos, ...lane(b, i, list) }}
-                                title={b.status === "proposed" ? "Proposta, da confermare" : b.status === "pending" ? "Richiesta da confermare" : "Confermata"}
-                              >
-                                rif. {b.ref}
-                              </button>
-                            )
-                          );
-                        })}
-                      {free
-                        .filter((s) => {
-                          const r = rome(s);
-                          return r.y === day.y && r.m === day.m && r.d === day.d;
-                        })
-                        .map((s) => {
-                          const pos = place(day, s, s + sessionMs);
-                          return (
-                            pos && (
-                              <button
-                                key={`f${s}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onPick(s);
-                                }}
-                                className="absolute inset-x-0.5 rounded border border-dashed border-sage-500 bg-sage-50 hover:bg-sage-100 text-[10px] text-sage-800 px-1 text-left overflow-hidden"
-                                style={pos}
-                              >
-                                {hhmm(rome(s).minutes)}
-                              </button>
-                            )
-                          );
-                        })}
-                      {selected.map((s) => {
-                        const pos = place(day, s, s + sessionMs);
-                        return (
-                          pos && (
-                            <div
-                              key={`s${s}`}
-                              className="absolute inset-x-0.5 rounded bg-sage-700 text-white text-[10px] leading-tight px-1 py-0.5 break-words overflow-hidden pointer-events-none shadow"
-                              style={pos}
-                            >
-                              {hhmm(rome(s).minutes)} {selectedLabel || <em>Nome Cognome</em>}
-                            </div>
-                          )
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-function Legend({ className, text }: { className: string; text: string }) {
-  return (
-    <span className="inline-flex items-center gap-1">
-      <span className={"inline-block w-3 h-3 rounded-sm " + className} />
-      {text}
-    </span>
-  );
-}

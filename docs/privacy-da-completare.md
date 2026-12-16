@@ -57,6 +57,17 @@ Versione in vigore nel codice: **2026-12-15c** (solo modulo «Chiedo informazion
       registro dei trattamenti.
 - [ ] Decidere per quanto conservare gli appuntamenti (oggi restano finché non
       vengono eliminati dall'archivio o dalla scheda «Pazienti»).
+- [ ] Causale del bonifico (scelta dello studio, 16/12/2026): «Seduta di
+      psicoterapia in presenza/online Nome Cognome». Banca ed estratti conto
+      mostrano quindi un dato sulla salute: indicarlo nell'informativa consegnata
+      ai pazienti.
+- [ ] Email agli appuntamenti inviate dall'area riservata (16/12/2026): passano da
+      Supabase alla casella Aruba; il testo non viene salvato, una copia resta in
+      info@jerardaceglia.it.
+- [ ] Tab «Accessi» (16/12/2026): l'informativa del sito dice che i dati sono
+      letti solo dalla professionista e che è lei ad accedere all'area riservata.
+      Prima di dare l'accesso a un'altra persona: autorizzazione scritta e nuova
+      versione dell'informativa (punti 5, 6 e 7).
 
 ## Se si riattiva la prenotazione online
 

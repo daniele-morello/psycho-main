@@ -131,6 +131,7 @@ export default function Scheduler({
   const person = moving ?? booking ?? patient;
   const selectedLabel = `${person.name} ${person.surname}`.trim();
 
+  const spotted = useRef(false); // resta anche cambiando periodo
   const [first, setFirst] = useState<YMD>(() => windowOf(initial.day));
   const days = useMemo(() => Array.from({ length: WINDOW }, (_, i) => addDays(first, i)), [first]);
   const [weekData, setWeekData] = useState<CalendarData | null>(null);
@@ -427,6 +428,7 @@ export default function Scheduler({
             selected={starts}
             selectedLabel={selectedLabel}
             movingId={moving?.id}
+            spotted={spotted}
             onPick={(ms) => {
               const r = rome(ms);
               setDate(ymdText(r));

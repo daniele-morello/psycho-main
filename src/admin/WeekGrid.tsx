@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type MutableRefObject, type PointerEvent as ReactPointerEvent } from "react";
 import { isTentative, type BookingStatus, type CalendarData } from "@/admin/api";
 import { addDays, dayStart, dayTint, hhmm, pad, rome, sameDay, toMin, TZ, WEEKDAYS, weekdayOf, ymdText, type YMD } from "@/admin/dates";
 import { patientStyle, usePatientColors } from "@/admin/patientColors";
@@ -32,6 +32,7 @@ export default function WeekGrid({
   selected = [],
   selectedLabel = "",
   movingId,
+  spotted,
   onPick,
   onBooking,
 }: {
@@ -40,6 +41,7 @@ export default function WeekGrid({
   selected?: number[];
   selectedLabel?: string; // vuoto finché non si scrive il nome
   movingId?: string;
+  spotted?: MutableRefObject<boolean>; // l'orario scelto ha già lampeggiato
   onPick: (ms: number) => void;
   onBooking?: (id: string) => void; // assente: il clic sceglie lo stesso orario
 }) {
@@ -54,15 +56,16 @@ export default function WeekGrid({
     if (column && box) box.scrollLeft += column.getBoundingClientRect().left - box.getBoundingClientRect().left - 56;
   }, []);
 
-  // L'orario scelto lampeggia per farsi trovare, ma solo da quando è visibile: il
-  // calendario può essere più in basso nella pagina.
+  // L'orario scelto lampeggia per farsi trovare: una volta sola, la prima che è
+  // visibile (il calendario può essere più in basso nella pagina).
   const picked = selected[0];
   useEffect(() => {
     const block = scroller.current?.querySelector("[data-selected]");
-    if (!block) return;
+    if (!block || !spotted || spotted.current) return;
     const seen = new IntersectionObserver(
       (entries) => {
         if (!entries.some((e) => e.isIntersecting)) return;
+        spotted.current = true;
         block.classList.add("animate-pick");
         seen.disconnect();
       },
@@ -70,7 +73,7 @@ export default function WeekGrid({
     );
     seen.observe(block);
     return () => seen.disconnect();
-  }, [picked]);
+  }, [picked, spotted]);
 
   const from = dayStart(days[0]);
   const to = dayStart(addDays(days[days.length - 1], 1));

@@ -6,8 +6,9 @@ import { zonedToUtc } from "../../supabase/functions/_shared/slots";
 import { closedHoliday } from "../../supabase/functions/_shared/holidays";
 
 // Griglia oraria di uno o più giorni: impegni del Google Calendar (solo "Occupato",
-// senza titolo), periodi bloccati e appuntamenti con il nome. Il resto è libero e
-// resta vuoto: cliccandolo si sceglie quella mezz'ora.
+// senza titolo), periodi bloccati e appuntamenti con il nome. Fuori dagli orari di
+// lavoro lo sfondo è grigio. Il resto è libero e resta vuoto. Cliccando un punto
+// qualsiasi si sceglie quella mezz'ora.
 // Usata dal calendario iniziale e quando si fissa o si sposta una seduta.
 
 const ROW = 22; // altezza di mezz'ora, in pixel
@@ -71,6 +72,21 @@ export default function WeekGrid({
     include(start, Math.min(24 * 60, start + (Date.parse(b.end) - s) / 60_000));
   }
   const height = ((last - first) / 30) * ROW;
+
+  // Parti del giorno fuori dagli orari di lavoro; nei festivi, tutto il giorno.
+  // Se non è impostato nessun orario non si segna nulla.
+  const closed = (weekday: number, holiday: boolean) => {
+    const gaps: { from: number; to: number }[] = [];
+    if (!data.hours.length) return gaps;
+    let at = first;
+    const open = holiday ? [] : data.hours.filter((h) => h.weekday === weekday).map((h) => [toMin(h.start), toMin(h.end)]);
+    for (const [start, end] of open.sort((a, b) => a[0] - b[0])) {
+      if (start > at) gaps.push({ from: at, to: start });
+      at = Math.max(at, end);
+    }
+    if (at < last) gaps.push({ from: at, to: last });
+    return gaps;
+  };
 
   // Parte di un intervallo che cade in quel giorno, in minuti locali.
   const place = (day: YMD, startMs: number, endMs: number) => {
@@ -157,6 +173,7 @@ export default function WeekGrid({
   return (
     <>
       <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 py-2 text-[11px] text-stone-600 border-b border-stone-100">
+        {data.hours.length > 0 && <Legend className="bg-stone-200/70 border border-stone-200" text="Fuori dagli orari di lavoro" />}
         <Legend className="bg-stone-300" text="Occupato nel tuo calendario" />
         <Legend className="bg-stripes border border-stone-300" text="Bloccato" />
         <Legend className="bg-gradient-to-r from-sky-200 via-orange-200 to-fuchsia-200" text="Appuntamento, un colore per paziente" />
@@ -212,6 +229,13 @@ export default function WeekGrid({
                       key={i}
                       className={"absolute inset-x-0 hover:bg-stone-100 " + (i % 2 ? "border-t border-stone-50" : "border-t border-stone-100")}
                       style={{ top: i * ROW, height: ROW }}
+                    />
+                  ))}
+                  {closed(wd, !!holiday).map((g) => (
+                    <div
+                      key={`c${g.from}`}
+                      className="absolute inset-x-0 bg-stone-200/70 pointer-events-none"
+                      style={{ top: ((g.from - first) / 30) * ROW, height: ((g.to - g.from) / 30) * ROW }}
                     />
                   ))}
                   {data.busy.map((b, i) => {

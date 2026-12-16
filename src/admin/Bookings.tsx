@@ -602,7 +602,7 @@ export default function Bookings({
 
       {mail && detached && mailBox(detached, mail)}
 
-      <section className={panel + " border-clay-300"}>
+      <section className={panel + " border-clay-300 bg-clay-100/50"}>
         <SectionTitle icon={<Clock className="w-5 h-5" />} color="bg-clay-600" title="Da confermare" count={pending.length} />
         {pending.length === 0 ? (
           <p className="text-sm text-stone-500">Nessuna prenotazione da confermare.</p>
@@ -657,7 +657,7 @@ export default function Bookings({
       )}
 
       {awaiting.length > 0 && (
-        <section className={panel + " border-dashed border-stone-400"}>
+        <section className={panel + " border-dashed border-stone-400 bg-white/40"}>
           <SectionTitle icon={<Banknote className="w-5 h-5" />} color="bg-stone-600" title="In attesa di bonifico" count={awaiting.length} />
           <ul className="space-y-3">
             {awaiting.map((b) =>
@@ -704,7 +704,7 @@ export default function Bookings({
         </section>
       )}
 
-      <section className={panel + " border-sage-300"}>
+      <section className={panel + " border-sage-300 bg-sage-100/40"}>
         <SectionTitle icon={<CalendarCheck className="w-5 h-5" />} color="bg-sage-700" title="Appuntamenti confermati" count={upcoming.length} />
         {upcoming.length === 0 ? (
           <p className="text-sm text-stone-500">Nessun appuntamento in programma.</p>
@@ -805,7 +805,7 @@ export default function Bookings({
   }
 }
 
-// Ogni gruppo ha la sua cornice colorata, senza sfondo, per non confonderli.
+// Ogni gruppo ha la sua cornice colorata, con uno sfondo appena accennato, per non confonderli.
 const panel = "rounded-2xl border-2 p-3 sm:p-5";
 function SectionTitle({ icon, color, title, count }: { icon: ReactNode; color: string; title: string; count: number }) {
   return (

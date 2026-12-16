@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarPlus, ChevronLeft, ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import { isTentative, type CalendarData, type RequestsApi } from "@/admin/api";
-import { addDays, DAY, dayStart, hhmm, mondayOf, monthFmt, rome, sameDay, TZ, WEEKDAYS, ymdText, type YMD } from "@/admin/dates";
+import { addDays, DAY, dayStart, dayTint, hhmm, mondayOf, monthFmt, rome, sameDay, TZ, WEEKDAYS, ymdText, type YMD } from "@/admin/dates";
 import { patientStyle, usePatientColors } from "@/admin/patientColors";
 import WeekGrid from "@/admin/WeekGrid";
 
@@ -287,7 +287,7 @@ function MonthGrid({
           <div
             key={ymdText(d)}
             onClick={() => onDay(d)}
-            className={"min-w-0 min-h-16 sm:min-h-28 border-b border-r border-stone-100 p-0.5 sm:p-1 cursor-pointer hover:bg-stone-50 " + (d.m === month ? "" : "bg-stone-50/70 text-stone-400")}
+            className={"min-w-0 min-h-16 sm:min-h-28 border-b border-r border-stone-100 p-0.5 sm:p-1 cursor-pointer hover:bg-stone-100 " + (d.m === month ? dayTint(d) : (dayTint(d) || "bg-stone-50/70") + " text-stone-400")}
           >
             <button
               onClick={(e) => {
@@ -364,7 +364,7 @@ function MiniMonth({
               aria-label={`${shortDay.format(noon(d))}${n ? `, ${countText(n)}` : ""}`}
               className={
                 "h-7 rounded-full hover:bg-stone-100 " +
-                (n ? "bg-clay-200 text-clay-900 font-medium " : "") +
+                (n ? "bg-clay-200 text-clay-900 font-medium " : dayTint(d) + " ") +
                 (sameDay(d, today) ? "ring-2 ring-sage-600" : "")
               }
             >

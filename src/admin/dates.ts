@@ -1,3 +1,4 @@
+import { ALL_HOLIDAY_CODES, closedHoliday } from "../../supabase/functions/_shared/holidays";
 import { zonedToUtc } from "../../supabase/functions/_shared/slots";
 
 // Giorni e ore italiane, indipendenti dal fuso del computer.
@@ -26,6 +27,14 @@ export const addDays = ({ y, m, d }: YMD, n: number): YMD => {
   return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() };
 };
 export const weekdayOf = ({ y, m, d }: YMD) => ((new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7) + 1;
+// Sfondo del giorno nei calendari: rosso appena accennato per domeniche e festività
+// nazionali (anche se lo studio lavora), giallo per i sabati.
+export const dayTint = (day: YMD) =>
+  weekdayOf(day) === 7 || closedHoliday(day.y, day.m, day.d, ALL_HOLIDAY_CODES, null)
+    ? "bg-red-50/70"
+    : weekdayOf(day) === 6
+      ? "bg-yellow-50/70"
+      : "";
 export const mondayOf = (day: YMD) => addDays(day, 1 - weekdayOf(day));
 export const sameDay = (a: YMD, b: YMD) => a.y === b.y && a.m === b.m && a.d === b.d;
 export const pad = (n: number) => String(n).padStart(2, "0");

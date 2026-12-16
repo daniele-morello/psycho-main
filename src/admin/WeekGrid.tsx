@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { isTentative, type BookingStatus, type CalendarData } from "@/admin/api";
-import { addDays, dayStart, hhmm, pad, rome, sameDay, toMin, TZ, WEEKDAYS, weekdayOf, ymdText, type YMD } from "@/admin/dates";
+import { addDays, dayStart, dayTint, hhmm, pad, rome, sameDay, toMin, TZ, WEEKDAYS, weekdayOf, ymdText, type YMD } from "@/admin/dates";
 import { patientStyle, usePatientColors } from "@/admin/patientColors";
 import { zonedToUtc } from "../../supabase/functions/_shared/slots";
 import { closedHoliday } from "../../supabase/functions/_shared/holidays";
@@ -57,7 +57,7 @@ export default function WeekGrid({
   const from = dayStart(days[0]);
   const to = dayStart(addDays(days[days.length - 1], 1));
 
-  // Ore mostrate: almeno 8-20, allargate agli orari di lavoro e agli appuntamenti.
+  // Ore mostrate: almeno 7-20, allargate agli orari di lavoro e agli appuntamenti.
   let first = 7 * 60;
   let last = 20 * 60;
   const include = (start: number, end: number) => {
@@ -208,7 +208,7 @@ export default function WeekGrid({
             const holiday = closedHoliday(day.y, day.m, day.d, data.settings.closed_holidays ?? [], data.settings.patron_day);
             const isToday = sameDay(day, today);
             return (
-              <div key={ymdText(day)} className="flex-1 min-w-0 border-l border-stone-100" data-day data-today={isToday || undefined}>
+              <div key={ymdText(day)} className={"flex-1 min-w-0 border-l border-stone-100 " + dayTint(day)} data-day data-today={isToday || undefined}>
                 <div
                   className={
                     "h-10 px-1 text-center text-xs leading-tight pt-1 " +
@@ -227,7 +227,7 @@ export default function WeekGrid({
                   {Array.from({ length: (last - first) / 30 }, (_, i) => (
                     <div
                       key={i}
-                      className={"absolute inset-x-0 hover:bg-stone-100 " + (i % 2 ? "border-t border-stone-50" : "border-t border-stone-100")}
+                      className={"absolute inset-x-0 hover:bg-stone-200/50 " + (i % 2 ? "border-t border-stone-50" : "border-t border-stone-100")}
                       style={{ top: i * ROW, height: ROW }}
                     />
                   ))}

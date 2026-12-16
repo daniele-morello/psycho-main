@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type MutableRefObject, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { isTentative, type BookingStatus, type CalendarData } from "@/admin/api";
 import { addDays, dayStart, dayTint, hhmm, pad, rome, sameDay, toMin, TZ, WEEKDAYS, weekdayOf, ymdText, type YMD } from "@/admin/dates";
 import { patientStyle, usePatientColors } from "@/admin/patientColors";
@@ -32,7 +32,6 @@ export default function WeekGrid({
   selected = [],
   selectedLabel = "",
   movingId,
-  spotted,
   onPick,
   onBooking,
 }: {
@@ -41,7 +40,6 @@ export default function WeekGrid({
   selected?: number[];
   selectedLabel?: string; // vuoto finché non si scrive il nome
   movingId?: string;
-  spotted?: MutableRefObject<boolean>; // l'orario scelto ha già lampeggiato
   onPick: (ms: number) => void;
   onBooking?: (id: string) => void; // assente: il clic sceglie lo stesso orario
 }) {
@@ -55,25 +53,6 @@ export default function WeekGrid({
     const box = scroller.current;
     if (column && box) box.scrollLeft += column.getBoundingClientRect().left - box.getBoundingClientRect().left - 56;
   }, []);
-
-  // L'orario scelto lampeggia per farsi trovare: una volta sola, la prima che è
-  // visibile (il calendario può essere più in basso nella pagina).
-  const picked = selected[0];
-  useEffect(() => {
-    const block = scroller.current?.querySelector("[data-selected]");
-    if (!block || !spotted || spotted.current) return;
-    const seen = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((e) => e.isIntersecting)) return;
-        spotted.current = true;
-        block.classList.add("animate-pick");
-        seen.disconnect();
-      },
-      { threshold: 0.5 },
-    );
-    seen.observe(block);
-    return () => seen.disconnect();
-  }, [picked, spotted]);
 
   const from = dayStart(days[0]);
   const to = dayStart(addDays(days[days.length - 1], 1));
@@ -323,6 +302,7 @@ export default function WeekGrid({
                           onClick={(e) => e.stopPropagation()}
                           className={
                             "absolute inset-x-0.5 rounded bg-sage-700 text-white text-[10px] leading-tight px-1 py-0.5 break-words overflow-hidden select-none " +
+                            (drag ? "" : "animate-pick ") +
                             (active ? "touch-none " : "pointer-events-none ") +
                             (active && drag ? "z-10 shadow-lg opacity-90 cursor-grabbing" : active ? "z-10 shadow cursor-grab" : "shadow")
                           }

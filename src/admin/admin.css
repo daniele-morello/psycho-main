@@ -27,13 +27,20 @@
 .animate-spot {
   animation: spot 0.8s ease-in-out 5;
 }
-/* Orario scelto nel calendario: lampeggia una volta sola, quando si apre il modulo. */
+/* Orario scelto nel calendario: pulsa piano finché non si salva o si chiude. Il testo
+   resta sempre leggibile; con «riduci movimento» il contorno resta fermo. */
 @keyframes pick {
-  0%, 100% { box-shadow: 0 0 0 0 rgb(168 126 92 / 0); opacity: 1; }
-  50% { box-shadow: 0 0 0 6px rgb(168 126 92 / 0.6); opacity: 0.55; }
+  0%, 100% { box-shadow: 0 0 0 0 rgb(168 126 92 / 0); background-color: #3b5440; }
+  50% { box-shadow: 0 0 0 4px rgb(168 126 92 / 0.45); background-color: #55735b; }
 }
 .animate-pick {
-  animation: pick 0.8s ease-in-out 6;
+  animation: pick 2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-pick {
+    animation: none;
+    box-shadow: 0 0 0 3px rgb(168 126 92 / 0.45);
+  }
 }
 
 @layer utilities {

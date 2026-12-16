@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { FormEvent } from "react";
 import { CalendarPlus, ChevronDown, Loader2, Mail, Pencil, Phone, Search } from "lucide-react";
-import { isDone, isTodo, isToPay, type Booking, type BookingAction, type PatientData, type RequestsApi } from "@/admin/api";
+import { isDone, isTodo, type Booking, type BookingAction, type PatientData, type RequestsApi } from "@/admin/api";
 import Bookings, { DeleteSession, type BookingFocus } from "@/admin/Bookings";
 import MailBox from "@/admin/MailBox";
 import { freeMail } from "@/admin/messages";
 import PatientDot from "@/admin/PatientDot";
 import { buildPatients, type Patient } from "@/admin/patientList";
+import Pill, { type Tone } from "@/admin/Pill";
 import { emailError, personNameError, phoneError } from "@/lib/validation";
 
 // Scheda unica dei pazienti e dei loro appuntamenti: in alto «Da fare» (ciò che
@@ -28,22 +29,29 @@ const whenFmt = new Intl.DateTimeFormat("it-IT", {
 const nextFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const dayFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, day: "numeric", month: "long", year: "numeric" });
 
-function statusText(b: Booking, now: number): string {
-  if (b.status === "paid") return isDone(b, now) ? "Svolta, pagata" : "In programma, già pagata";
-  if (b.status === "confirmed") {
-    if (!isDone(b, now)) return b.payment_waived ? "In programma, gratuita" : "In programma, da pagare";
-    return b.payment_waived ? "Svolta, gratuita" : "Svolta, da pagare";
+const STATUS_TEXT: Record<string, string> = {
+  pending: "Da confermare",
+  proposed: "Da confermare",
+  awaiting_payment: "In attesa di bonifico",
+  declined: "Rifiutata",
+  cancelled: "Annullata",
+  expired: "Scaduta",
+};
+
+// Stato e pagamento di una seduta, ognuno con la sua etichetta.
+function labelsOf(b: Booking, now: number): { tone: Tone; text: string }[] {
+  if (b.status !== "paid" && b.status !== "confirmed") {
+    return [{ tone: CLOSED.includes(b.status) ? "gray" : "yellow", text: STATUS_TEXT[b.status] }];
   }
-  return (
-    {
-      pending: "Da confermare",
-      proposed: "Proposta, da confermare",
-      awaiting_payment: "In attesa di bonifico",
-      declined: "Rifiutata",
-      cancelled: "Annullata",
-      expired: "Scaduta",
-    } as Record<string, string>
-  )[b.status];
+  const done = isDone(b, now);
+  return [
+    done ? { tone: "gray", text: "Svolta" } : { tone: "blue", text: "Confermata" },
+    b.status === "paid"
+      ? { tone: "green", text: b.paid_at ? `Pagata il ${dayFmt.format(new Date(b.paid_at))}` : "Pagata" }
+      : b.payment_waived
+        ? { tone: "gray", text: "Gratuita" }
+        : { tone: done ? "orange" : "yellow", text: "Da pagare" },
+  ];
 }
 
 // Sedute che si possono ancora spostare o annullare.
@@ -208,7 +216,7 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
       />
 
       {overdueTotal > 0 && filter !== "toPay" && (
-        <p className="text-sm text-clay-900 bg-clay-100 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-orange-900 bg-orange-100 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
           <span>
             <strong>{overdueTotal}</strong> {overdueTotal === 1 ? "seduta svolta è ancora da pagare" : "sedute svolte sono ancora da pagare"}.
           </span>
@@ -263,7 +271,7 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
                     {b.name} {b.surname}
                   </span>
                   <span className="block text-xs text-stone-500">
-                    {statusText(b, now)} · era per il {whenFmt.format(new Date(b.starts_at))}
+                    {STATUS_TEXT[b.status]} · era per il {whenFmt.format(new Date(b.starts_at))}
                   </span>
                 </span>
                 <DeleteSession b={b} busy={busy} onDelete={() => void act("delete", [b.id])} />
@@ -299,11 +307,11 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
                         <PatientDot name={`${p.name} ${p.surname}`} />
                         {p.name} {p.surname}
                       </span>
-                      <Pill className={p.next ? "bg-sage-100 text-sage-800" : "bg-stone-100 text-stone-600"}>
+                      <Pill tone={p.next ? "green" : "gray"}>
                         {p.next ? `Prossima: ${nextFmt.format(new Date(p.next))}` : "Nessuna seduta fissata"}
                       </Pill>
                       {p.toPay > 0 && (
-                        <Pill className={p.overdue > 0 ? "bg-clay-200 text-clay-900" : "bg-stone-100 text-stone-600"}>{p.toPay} da pagare</Pill>
+                        <Pill tone={p.overdue > 0 ? "orange" : "yellow"}>{p.toPay} da pagare</Pill>
                       )}
                     </span>
                     <ChevronDown className={"w-4 h-4 shrink-0 text-stone-500 transition-transform " + (isOpen ? "rotate-180" : "")} />
@@ -311,9 +319,9 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
                   {isOpen && (
                     <span className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
                       <Stat label="Svolte" value={p.done} />
-                      <Stat label="Pagate" value={p.paid} />
-                      <Stat label="Da pagare" value={p.toPay} alert={p.overdue > 0} />
-                      <Stat label="In programma" value={p.planned} />
+                      <Stat label="Pagate" value={p.paid} color="bg-green-100 text-green-900" />
+                      <Stat label="Da pagare" value={p.toPay} color={p.overdue > 0 ? "bg-orange-200 text-orange-900" : "bg-amber-100 text-amber-900"} />
+                      <Stat label="In programma" value={p.planned} color="bg-blue-100 text-blue-900" />
                     </span>
                   )}
                 </button>
@@ -417,10 +425,13 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
                         >
                           <span>
                             {whenFmt.format(new Date(b.starts_at))}
-                            <span className="block text-xs text-stone-500">
-                              {b.mode === "online" ? "online" : "in presenza"} ·{" "}
-                              <span className={isToPay(b, now) ? "text-clay-800 font-medium" : ""}>{statusText(b, now)}</span>
-                              {b.status === "paid" && b.paid_at ? ` il ${dayFmt.format(new Date(b.paid_at))}` : ""}
+                            <span className="text-stone-500"> · {b.mode === "online" ? "online" : "in presenza"}</span>
+                            <span className="mt-1 flex flex-wrap gap-1.5">
+                              {labelsOf(b, now).map((l) => (
+                                <Pill key={l.text} tone={l.tone}>
+                                  {l.text}
+                                </Pill>
+                              ))}
                             </span>
                           </span>
                           <span className="flex flex-wrap items-center gap-2">
@@ -597,13 +608,10 @@ function EditPatient({ api, patient, onClose, onSaved }: { api: RequestsApi; pat
   );
 }
 
-function Pill({ className, children }: { className: string; children: ReactNode }) {
-  return <span className={"text-xs rounded-full px-2.5 py-0.5 " + className}>{children}</span>;
-}
-
-function Stat({ label, value, alert = false }: { label: string; value: number; alert?: boolean }) {
+// Riquadro colorato solo se c'è qualcosa da contare.
+function Stat({ label, value, color = "" }: { label: string; value: number; color?: string }) {
   return (
-    <span className={"rounded-lg px-3 py-2 " + (alert ? "bg-clay-100 text-clay-900" : "bg-stone-50 text-stone-700")}>
+    <span className={"rounded-lg px-3 py-2 " + (value > 0 && color ? color : "bg-stone-50 text-stone-700")}>
       <span className="block text-lg font-medium leading-tight">{value}</span>
       <span className="text-xs">{label}</span>
     </span>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { AlertTriangle, BellRing, CalendarPlus, Clock, Loader2, Mail, Phone, RefreshCw, Repeat } from "lucide-react";
+import { AlertTriangle, Bell, CalendarPlus, Clock, Loader2, Mail, Phone, RefreshCw, Repeat } from "lucide-react";
 import {
   isProposedDue,
   type Booking,
@@ -26,6 +26,7 @@ import {
   type Message,
 } from "@/admin/messages";
 import PatientDot from "@/admin/PatientDot";
+import Pill from "@/admin/Pill";
 import { buildPatients } from "@/admin/patientList";
 import Scheduler from "@/admin/Scheduler";
 import { checkTransfer, transferDraft, type TransferDraft } from "@/admin/transfer";
@@ -523,14 +524,7 @@ export default function Bookings({
           <PatientDot name={`${b.name} ${b.surname}`} />
           {b.name} {b.surname}
         </span>
-        <span
-          className={
-            "text-xs font-normal rounded-full px-2.5 py-0.5 " +
-            (b.status === "awaiting_payment" ? "bg-stone-200 text-stone-800" : "bg-clay-200 text-clay-900")
-          }
-        >
-          {b.status === "awaiting_payment" ? "In attesa di bonifico" : "Da confermare"}
-        </span>
+        <Pill tone="yellow">{b.status === "awaiting_payment" ? "In attesa di bonifico" : "Da confermare"}</Pill>
       </p>
       <p className="text-sm text-stone-700 mb-2">
         <span className="inline-block first-letter:uppercase">{when(b.starts_at)}</span> · {modeLabel(b)}
@@ -663,13 +657,9 @@ export default function Bookings({
       {mail && detached && mailBox(detached, mail)}
 
       {due.length > 0 && (
-        <section className="rounded-2xl border-2 border-clay-300 bg-clay-100/50 p-3 sm:p-5">
-          <h2 className="text-lg font-semibold mb-4 flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-full bg-clay-600 text-white inline-flex items-center justify-center shrink-0">
-              <BellRing className="w-5 h-5" />
-            </span>
-            <span className="grow">Da fare</span>
-            <span className="min-w-7 h-7 px-2 rounded-full bg-clay-600 text-white text-sm leading-7 text-center">{due.length}</span>
+        <section className="rounded-2xl bg-stone-200/60 p-3 sm:p-5">
+          <h2 className="text-lg font-semibold mb-3 flex items-center gap-2.5">
+            <Bell className="w-5 h-5 shrink-0" strokeWidth={1.75} aria-hidden="true" /> Da fare <Pill tone="yellow">{due.length}</Pill>
           </h2>
           <ul className="space-y-3">{due.map(card)}</ul>
         </section>

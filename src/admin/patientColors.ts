@@ -4,17 +4,18 @@ import { createContext, useContext } from "react";
 // pagina: non si salva da nessuna parte. È solo un aiuto, il nome resta scritto.
 // Niente verde: è il colore dell'orario scelto.
 
-export type PatientColor = { solid: string; soft: string; line: string; text: string };
+export type PatientColor = { solid: string; soft: string; line: string; text: string; dot: string };
 
 // Otto tinte ben distinte; oltre otto pazienti si ripetono più scure.
 const HUES = [212, 25, 285, 50, 335, 188, 255, 2];
-const shade = (solid: number) => (h: number): PatientColor => ({
+const shade = (solid: number, dot: number) => (h: number): PatientColor => ({
   solid: `hsl(${h} 72% ${solid}%)`,
   soft: `hsl(${h} 70% ${solid + 7}%)`,
   line: `hsl(${h} 50% 42%)`,
   text: `hsl(${h} 60% 18%)`,
+  dot: `hsl(${h} 62% ${dot}%)`, // cerchietto accanto al nome
 });
-const PALETTE = [...HUES.map(shade(86)), ...HUES.map(shade(74)), ...HUES.map(shade(64))];
+const PALETTE = [...HUES.map(shade(86, 60)), ...HUES.map(shade(74, 45)), ...HUES.map(shade(64, 30))];
 
 const keyOf = (name: string) => name.trim().toLowerCase();
 function hash(s: string): number {

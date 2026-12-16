@@ -7,7 +7,7 @@ export default function PatientDot({ name }: { name: string }) {
     <span
       aria-hidden="true"
       className="inline-block w-3.5 h-3.5 rounded-full mr-2 align-[-2px] shrink-0"
-      style={{ background: c.solid, border: `2px solid ${c.line}` }}
+      style={{ background: c.dot }}
     />
   );
 }

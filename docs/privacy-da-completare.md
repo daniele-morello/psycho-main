@@ -4,7 +4,8 @@ Promemoria interno, non pubblicato nel sito. L'informativa pubblica
 (`src/components/PrivacyNoticeBody.tsx` e `public/informativa-privacy.html`,
 da tenere uguali) è scritta per il paziente; i dubbi aperti stanno qui.
 
-Versione in vigore nel codice: **2026-12-16** (solo modulo «Chiedo informazioni»).
+Versione in vigore nel codice: **2026-12-16b** (modulo «Chiedo informazioni», appuntamenti,
+pagamenti, pulsanti «Modifica» e «Annulla», sedute online).
 
 ## Dati dello studio
 
@@ -44,6 +45,16 @@ Versione in vigore nel codice: **2026-12-16** (solo modulo «Chiedo informazioni
 
 ## Appuntamenti inseriti dalla dottoressa
 
+Dalla versione 2026-12-16b l'informativa del sito copre gli appuntamenti. Restano da fare:
+
+- [ ] Informativa per i pazienti da consegnare in studio: il sito la cita.
+- [ ] Autorizzazione scritta per chi cura la parte tecnica.
+- [ ] Account Google adatto per Meet e idoneità di WhatsApp per le sedute.
+- [ ] Cancellazione dopo 5 anni dalla fine del percorso: oggi è a mano, anche per
+      le email nella casella dello studio.
+
+Note precedenti, utili per l'informativa dello studio:
+
 - [ ] Dal 3/12/2026 la dottoressa inserisce gli appuntamenti dall'area riservata
       («Nuovo appuntamento»): nome, cognome, email, telefono facoltativo, data,
       ora e modalità finiscono su Supabase (UE). L'informativa del sito non li
@@ -55,7 +66,8 @@ Versione in vigore nel codice: **2026-12-16** (solo modulo «Chiedo informazioni
       nessuna nota clinica. Essere paziente di una psicoterapeuta è già un dato
       sulla salute: indicarla nell'informativa consegnata allo studio e nel
       registro dei trattamenti.
-- [ ] Decidere per quanto conservare gli appuntamenti (oggi restano finché non
+- [x] Conservazione degli appuntamenti: 5 anni dalla fine del percorso, da
+      verificare con l'Ordine (oggi restano finché non
       vengono eliminati dall'archivio o dalla scheda «Pazienti»).
 - [ ] Causale del bonifico (scelta dello studio, 16/12/2026): «Seduta di
       psicoterapia in presenza/online Nome Cognome». Banca ed estratti conto

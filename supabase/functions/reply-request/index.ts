@@ -16,10 +16,9 @@ import { sendStudioMail } from "../_shared/studioMail.ts";
 const METHODS = "POST";
 const MAX_TEXT = 5000; // uguale a REPLY_MAX in src/admin/api.ts
 const DEFAULT_SUBJECT = "La tua richiesta di contatto – Dr.ssa Ceglia";
-const DEFAULT_HEADING = "Risposta alla tua richiesta";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const uuid = (v: unknown) => (typeof v === "string" && UUID.test(v) ? v : null);
-// Oggetto e titolo: una riga sola, lunghezza limitata.
+// Oggetto: una riga sola, lunghezza limitata.
 const line = (v: unknown, fallback: string) =>
   (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 150) : "") || fallback;
 
@@ -65,10 +64,12 @@ Deno.serve(async (request: Request) => {
     if (!to) return json(request, METHODS, 400, { code: "email_required" });
   }
 
+  // L'oggetto è anche il titolo nel riquadro verde in cima all'email.
+  const subject = line(body?.subject, DEFAULT_SUBJECT);
   const failure = await sendStudioMail({
     to,
-    subject: line(body?.subject, DEFAULT_SUBJECT),
-    heading: line(body?.heading, DEFAULT_HEADING),
+    subject,
+    heading: subject,
     text,
     copy: true,
   });

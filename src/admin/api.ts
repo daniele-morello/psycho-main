@@ -104,10 +104,16 @@ export type Booking = {
   // «Pagamento e disdetta».
   bank_holder: string | null;
   bank_iban: string | null;
+  bank_reason: string | null; // causale cambiata a mano; null = automatica
 };
 
 // Coordinate e prezzo scelti per una singola richiesta di bonifico.
-export type TransferDetails = { holder: string; iban: string; price_cents: number };
+export type TransferDetails = {
+  holder: string;
+  iban: string;
+  price_cents: number;
+  reason: string | null; // null = causale automatica
+};
 
 // Nuovo appuntamento inserito dalla professionista: prima seduta di un paziente
 // nuovo, oppure seduta collegata a un paziente già in elenco (patient_ids).
@@ -197,7 +203,7 @@ export type CalendarData = {
 };
 
 const BOOKING_COLUMNS =
-  "id,ref,created_at,starts_at,ends_at,mode,status,name,surname,email,phone,confirm_deadline,payment_deadline,price_cents,pay_token,link_sent_at,paid_at,first_booking_id,series_id,payment_waived,created_by_admin,bank_holder,bank_iban," +
+  "id,ref,created_at,starts_at,ends_at,mode,status,name,surname,email,phone,confirm_deadline,payment_deadline,price_cents,pay_token,link_sent_at,paid_at,first_booking_id,series_id,payment_waived,created_by_admin,bank_holder,bank_iban,bank_reason," +
   // Con il nome della colonna: Supabase rifiuta il nome del vincolo quando la
   // tabella è collegata a sé stessa (errore PGRST200).
   "first:first_booking_id(name,surname,email,phone)";
@@ -216,7 +222,41 @@ const calendarBooking = (b: Pick<Booking, "id" | "name" | "surname" | "starts_at
 // Destinatario di un'email: l'indirizzo lo legge il server dalla richiesta o
 // dalla prenotazione.
 export type MailTarget = { id: string } | { booking_id: string };
-export type MailContent = { heading: string; subject: string; text: string };
+export type MailContent = { subject: string; text: string };
+
+// Casella dello studio (scheda «Posta»): letta al momento da Aruba, mai salvata.
+export type MailFolder = "inbox" | "sent" | "junk" | "trash";
+export type MailAddress = { name: string; address: string };
+export type MailSummary = {
+  uid: number;
+  from: MailAddress | null;
+  to: MailAddress[];
+  subject: string;
+  date: string;
+  seen: boolean;
+  answered: boolean;
+  files: number;
+};
+export type MailMessage = {
+  uid: number;
+  from: MailAddress | null;
+  replyTo: MailAddress[];
+  to: MailAddress[];
+  cc: MailAddress[];
+  subject: string;
+  date: string;
+  text: string | null;
+  html: string | null;
+  files: { part: string; type: string; name: string; size: number }[];
+};
+export type MailPage = { total: number; unseen: number; messages: MailSummary[] };
+export type OutgoingMail = {
+  to: string[];
+  subject: string;
+  text: string;
+  files: { name: string; type: string; data: string }[]; // base64
+  reply?: { folder: MailFolder; uid: number };
+};
 
 export type AdminUser = { id: string; email: string; you: boolean; active: boolean };
 
@@ -239,6 +279,14 @@ export type RequestsApi = {
   setStatus(id: string, status: RequestStatus): Promise<void>;
   // Invia dalla casella dello studio; il testo non viene salvato.
   sendMail(target: MailTarget, mail: MailContent): Promise<{ code?: string }>;
+  // Posta: in caso di errore lanciano un Error con il codice.
+  mailUnread(): Promise<number>;
+  mailList(folder: MailFolder, offset: number, query: string): Promise<MailPage>;
+  mailRead(folder: MailFolder, uid: number): Promise<MailMessage>;
+  mailAttachment(folder: MailFolder, uid: number, part: string): Promise<Blob>;
+  mailSeen(folder: MailFolder, uid: number, seen: boolean): Promise<void>;
+  mailMove(folder: MailFolder, uid: number, to: MailFolder): Promise<void>;
+  mailSend(mail: OutgoingMail): Promise<{ saved: boolean }>; // saved: copia tra le inviate
   listAdmins(): Promise<AdminUser[]>;
   inviteAdmin(email: string): Promise<{ code?: string }>;
   removeAdmin(id: string): Promise<{ code?: string }>;
@@ -321,7 +369,34 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       if (page.length < PAGE) return all;
     }
   };
+  // In Irlanda, come il resto: la posta non passa da server fuori UE.
+  const mailbox = async (body: Record<string, unknown>): Promise<unknown> => {
+    const { code, data } = await invokeFunction(client, "mailbox?forceFunctionRegion=eu-west-1", body);
+    if (code) throw new Error(code);
+    return data;
+  };
   return {
+    async mailUnread() {
+      return ((await mailbox({ action: "unread" })) as { unseen: number }).unseen;
+    },
+    async mailList(folder, offset, query) {
+      return (await mailbox({ action: "list", folder, offset, query })) as MailPage;
+    },
+    async mailRead(folder, uid) {
+      return (await mailbox({ action: "read", folder, uid })) as MailMessage;
+    },
+    async mailAttachment(folder, uid, part) {
+      return (await mailbox({ action: "attachment", folder, uid, part })) as Blob;
+    },
+    async mailSeen(folder, uid, seen) {
+      await mailbox({ action: "seen", folder, uid, seen });
+    },
+    async mailMove(folder, uid, to) {
+      await mailbox({ action: "move", folder, uid, to });
+    },
+    async mailSend({ reply, ...mail }) {
+      return (await mailbox({ action: "send", ...mail, ...reply })) as { saved: boolean };
+    },
     bookingsBetween,
     async list() {
       const { data, error } = await client
@@ -510,6 +585,27 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
 export function demoApi(): RequestsApi {
   const day = 86_400_000;
   const now = Date.now();
+  type DemoMail = MailMessage & { folder: MailFolder; seen: boolean; answered: boolean };
+  const studio = { name: "Dr.ssa Jerarda Damaris Ceglia", address: "info@jerardaceglia.it" };
+  const demoMail = (uid: number, hours: number, m: Partial<DemoMail>): DemoMail => ({
+    uid, folder: "inbox", from: studio, replyTo: [], to: [studio], cc: [], subject: "", text: null, html: null, files: [],
+    seen: true, answered: false, date: new Date(now - hours * 3_600_000).toISOString(), ...m,
+  });
+  let mails: DemoMail[] = [
+    demoMail(1, 2, {
+      from: { name: "Esempio Quattro", address: "esempio.quattro@example.com" }, subject: "Domanda sull'orario", seen: false,
+      text: "Buongiorno,\n\nè possibile spostare l'appuntamento nel pomeriggio?\n\nGrazie,\nEsempio Quattro",
+    }),
+    demoMail(2, 26, {
+      from: { name: "Fornitore di esempio", address: "fatture@example.com" }, subject: "Fattura di dicembre",
+      html: '<style>h1{color:#a33}</style><h1>Fattura di esempio</h1><p>In allegato trovi la fattura. <a href="https://example.com/">Apri il sito</a></p><img src="https://example.com/pixel.png"><script>document.title="BUCATO";parent.document.title="BUCATO"</script>',
+      files: [{ part: "2", type: "application/pdf", name: "fattura-esempio.pdf", size: 84_000 }],
+    }),
+    demoMail(3, 50, {
+      folder: "sent", to: [{ name: "", address: "esempio.sei@example.com" }], subject: "Coordinate per il bonifico",
+      text: "Gentile Esempio,\n\necco le coordinate per il bonifico.",
+    }),
+  ];
   let rows: ContactRequest[] = [
     {
       id: "demo-1",
@@ -615,6 +711,7 @@ export function demoApi(): RequestsApi {
     created_by_admin: false,
     bank_holder: null,
     bank_iban: null,
+    bank_reason: null,
     ...b,
   });
   const ACTIVE = ACTIVE_STATUSES;
@@ -756,6 +853,7 @@ export function demoApi(): RequestsApi {
           price_cents: input.transfer ? (input.transfer_details?.price_cents ?? payment.online_price_cents) : null,
           bank_holder: input.transfer_details?.holder ?? null,
           bank_iban: input.transfer_details?.iban ?? null,
+          bank_reason: input.transfer_details?.reason ?? null,
           payment_deadline: input.transfer ? new Date(Date.now() + payment.payment_window_hours * 3_600_000).toISOString() : null,
         }),
       ];
@@ -796,12 +894,13 @@ export function demoApi(): RequestsApi {
         : action === "decline" ? { status: "declined" }
         : action === "cancel" ? { status: "cancelled" }
         : action === "link_sent" ? { link_sent_at: new Date().toISOString() }
-        : !transfer ? { status: "confirmed", payment_deadline: null, price_cents: null, bank_holder: null, bank_iban: null }
+        : !transfer ? { status: "confirmed", payment_deadline: null, price_cents: null, bank_holder: null, bank_iban: null, bank_reason: null }
         : {
           status: "awaiting_payment",
           price_cents: details?.price_cents ?? payment.online_price_cents,
           bank_holder: details?.holder ?? null,
           bank_iban: details?.iban ?? null,
+          bank_reason: details?.reason ?? null,
           payment_deadline: new Date(Date.now() + payment.payment_window_hours * 3_600_000).toISOString(),
         };
       bookings = bookings.map((x) => (x.id === id ? { ...x, ...patch } : x));
@@ -862,6 +961,60 @@ export function demoApi(): RequestsApi {
     async sendMail() {
       await new Promise((r) => setTimeout(r, 600));
       return {};
+    },
+    async mailUnread() {
+      return mails.filter((m) => m.folder === "inbox" && !m.seen).length;
+    },
+    async mailList(folder, offset, query) {
+      await new Promise((r) => setTimeout(r, 300));
+      const q = query.toLowerCase();
+      const hits = mails
+        .filter((m) => m.folder === folder && (!q || JSON.stringify([m.from, m.to, m.subject]).toLowerCase().includes(q)))
+        .sort((a, b) => b.date.localeCompare(a.date));
+      return {
+        total: hits.length,
+        unseen: mails.filter((m) => m.folder === "inbox" && !m.seen).length,
+        messages: hits.slice(offset, offset + 30).map((m) => ({ ...m, files: m.files.length })),
+      };
+    },
+    async mailRead(_folder, uid) {
+      await new Promise((r) => setTimeout(r, 300));
+      const found = mails.find((m) => m.uid === uid);
+      if (!found) throw new Error("message_gone");
+      mails = mails.map((m) => (m.uid === uid ? { ...m, seen: true } : m));
+      return { ...found };
+    },
+    async mailAttachment() {
+      return new Blob(["Allegato di esempio"]);
+    },
+    async mailSeen(_folder, uid, seen) {
+      mails = mails.map((m) => (m.uid === uid ? { ...m, seen } : m));
+    },
+    async mailMove(_folder, uid, to) {
+      mails = mails.map((m) => (m.uid === uid ? { ...m, folder: to } : m));
+    },
+    async mailSend({ to, subject, text, files, reply }) {
+      await new Promise((r) => setTimeout(r, 600));
+      if (reply) mails = mails.map((m) => (m.uid === reply.uid ? { ...m, answered: true } : m));
+      mails = [
+        ...mails,
+        {
+          uid: mails.length + 1,
+          folder: "sent",
+          from: { name: "Dr.ssa Jerarda Damaris Ceglia", address: "info@jerardaceglia.it" },
+          replyTo: [],
+          to: to.map((address) => ({ name: "", address })),
+          cc: [],
+          subject,
+          date: new Date().toISOString(),
+          text,
+          html: null,
+          files: files.map((f, i) => ({ part: String(i + 2), type: f.type, name: f.name, size: f.data.length })),
+          seen: true,
+          answered: false,
+        },
+      ];
+      return { saved: true };
     },
     async listAdmins() {
       return admins.map((a) => ({ ...a }));

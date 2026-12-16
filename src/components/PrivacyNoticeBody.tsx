@@ -172,9 +172,9 @@ export default function PrivacyNoticeBody() {
         <ul className="list-disc pl-5 space-y-1">
           <li>
             <strong>Supabase</strong>: conserva le richieste in un database
-            situato nell’Unione Europea (Irlanda). Se la professionista ti
-            risponde dall’area riservata, trasmette la risposta alla sua casella
-            di posta senza conservarne il testo.
+            situato nell’Unione Europea (Irlanda). Quando la professionista
+            legge o scrive email dall’area riservata, le trasmette da e verso la
+            sua casella di posta senza conservarle.
           </li>
           <li>
             <strong>Resend</strong>: invia le email automatiche. Riceve il tuo
@@ -286,7 +286,7 @@ export default function PrivacyNoticeBody() {
           pagina, con la data dell’ultimo aggiornamento.
         </p>
         <p>
-          Ultimo aggiornamento: 15 dicembre 2026 (versione «2026-12-15c»). Insieme
+          Ultimo aggiornamento: 16 dicembre 2026 (versione «2026-12-16»). Insieme
           a ogni richiesta viene salvata la versione dell’informativa letta al
           momento dell’invio.
         </p>

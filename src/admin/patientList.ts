@@ -50,7 +50,7 @@ export function buildPatients(rows: Booking[], now: number): Patient[] {
     })
     // Chi ha solo richieste rifiutate, scadute o da confermare non è un paziente.
     .filter((p) => p.done + p.paid + p.planned > 0)
-    .sort((a, b) => `${a.surname} ${a.name}`.localeCompare(`${b.surname} ${b.name}`, "it"));
+    .sort((a, b) => `${a.name} ${a.surname}`.localeCompare(`${b.name} ${b.surname}`, "it"));
 }
 
 // Prenotazione a cui collegare le nuove sedute del paziente.

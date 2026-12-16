@@ -31,22 +31,28 @@ export const HOLDER_ERROR = "Intestatario: tra 2 e 100 caratteri.";
 export const priceOutOfRange = (cents: number) => Number.isNaN(cents) || cents < 100 || cents > 100_000;
 export const holderInvalid = (holder: string) => holder.length < 2 || holder.length > 100;
 
-export type TransferDraft = { holder: string; iban: string; price: string };
+export const REASON_MAX = 140; // limite dei bonifici
+export const REASON_ERROR = "Causale: non può essere vuota.";
+
+// reason: null = causale automatica, segue modalità e nome del paziente.
+export type TransferDraft = { holder: string; iban: string; price: string; reason: string | null };
 
 export const transferDraft = (p: PaymentSettings | null): TransferDraft => ({
   holder: p?.bank_holder ?? "",
   iban: p?.bank_iban ?? "",
   price: priceText(p?.online_price_cents ?? null),
+  reason: null,
 });
 
-// Qui servono tutti e tre: senza, il paziente non può fare il bonifico.
+// Qui servono tutti: senza, il paziente non può fare il bonifico.
 export function checkTransfer(d: TransferDraft): { errors: string[]; details: TransferDetails } {
   const cents = parsePrice(d.price) ?? Number.NaN;
-  const details = { holder: d.holder.trim(), iban: normalizeIban(d.iban), price_cents: cents };
+  const details = { holder: d.holder.trim(), iban: normalizeIban(d.iban), price_cents: cents, reason: d.reason?.trim() ?? null };
   const errors = [
     holderInvalid(details.holder) ? HOLDER_ERROR : "",
     ibanValid(details.iban) ? "" : IBAN_ERROR,
     priceOutOfRange(cents) ? PRICE_ERROR : "",
+    details.reason === "" ? REASON_ERROR : "",
   ].filter(Boolean);
   return { errors, details };
 }

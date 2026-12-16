@@ -1,4 +1,4 @@
-import type { TransferDraft } from "@/admin/transfer";
+import { REASON_MAX, type TransferDraft } from "@/admin/transfer";
 
 const inputClass =
   "px-3 py-2 rounded-lg border border-stone-300 bg-white text-stone-800 focus:outline-none focus:border-sage-500 focus:ring-2 focus:ring-sage-200";
@@ -11,7 +11,7 @@ export default function TransferFields({
   onChange,
 }: {
   value: TransferDraft;
-  reason: string; // causale, composta da modalità e nome del paziente
+  reason: string; // causale automatica, composta da modalità e nome del paziente
   onChange: (value: TransferDraft) => void;
 }) {
   return (
@@ -51,8 +51,25 @@ export default function TransferFields({
         />
       </label>
       <div className="text-sm">
-        <p className="text-stone-700 font-medium mb-1">Causale</p>
-        <p className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 break-words">{reason}</p>
+        <label className="block">
+          <span className="block text-stone-700 font-medium mb-1">Causale</span>
+          <input
+            maxLength={REASON_MAX}
+            autoComplete="off"
+            value={value.reason ?? reason}
+            onChange={(e) => onChange({ ...value, reason: e.target.value })}
+            className={inputClass + " w-full"}
+          />
+        </label>
+        {value.reason !== null && value.reason !== reason && (
+          <button
+            type="button"
+            onClick={() => onChange({ ...value, reason: null })}
+            className="mt-1 text-xs text-stone-600 underline underline-offset-2"
+          >
+            Rimetti la causale automatica
+          </button>
+        )}
       </div>
       <p className="text-xs text-stone-500">
         Le modifiche valgono solo per questa richiesta: i dati del tab «Pagamento e disdetta» non cambiano.

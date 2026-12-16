@@ -10,7 +10,7 @@ import {
 
 // Testi delle email ai pazienti, già pronti e modificabili prima dell'invio.
 
-export type Message = { heading: string; subject: string; text: string };
+export type Message = { subject: string; text: string };
 
 const TZ = "Europe/Rome";
 const whenFmt = new Intl.DateTimeFormat("it-IT", {
@@ -33,13 +33,14 @@ export const when = (iso: string) => whenFmt.format(new Date(iso));
 export const shortWhen = (iso: string) => deadlineFmt.format(new Date(iso));
 export const modeLabel = (b: Pick<Booking, "mode">) => (b.mode === "online" ? "online" : "in presenza");
 
-const SIGNATURE = "Cordiali saluti,\nDr.ssa Jerarda Damaris Ceglia";
+export const SIGNATURE = "Cordiali saluti,\nDr.ssa Jerarda Damaris Ceglia";
 const ourSession = (b: Booking) => (b.first_booking_id ? "la nostra seduta" : "il nostro primo colloquio");
 // Paragrafi separati da una riga vuota; quelli vuoti si saltano.
 const letter = (name: string, ...parts: (string | null | undefined)[]) =>
   [`Gentile ${name},`, ...parts, SIGNATURE].filter(Boolean).join("\n\n");
 
-export const reasonFor = (b: Booking) => transferReason(b.mode, b.name, b.surname);
+export const autoReason = (b: Booking) => transferReason(b.mode, b.name, b.surname);
+export const reasonFor = (b: Booking) => b.bank_reason ?? autoReason(b);
 
 // Richiesta di bonifico anticipato, per qualunque seduta.
 export function transferMail(b: Booking, payment: PaymentSettings | null): Message {
@@ -53,7 +54,6 @@ export function transferMail(b: Booking, payment: PaymentSettings | null): Messa
     reasonFor(b),
   ) ?? ["(coordinate non impostate)"];
   return {
-    heading: "Coordinate per il bonifico",
     subject: "Coordinate per il bonifico – Dr.ssa Ceglia",
     text: letter(
       b.name,
@@ -75,7 +75,6 @@ export function confirmMail(b: Booking, payment: PaymentSettings | null): Messag
       : null;
   const confirm = `confermo ${ourSession(b)} ${modeLabel(b)} ${when(b.starts_at)}.`;
   return {
-    heading: "Appuntamento confermato",
     subject: `${title}${b.mode === "online" ? " online" : ""} – Dr.ssa Ceglia`,
     text: letter(
       b.name,
@@ -89,7 +88,6 @@ export function confirmMail(b: Booking, payment: PaymentSettings | null): Messag
 // Cambio di orario: data e ora nuove, e cosa resta da fare.
 export function movedMail(b: Booking): Message {
   return {
-    heading: "Cambio di orario",
     subject: "Cambio di orario dell'appuntamento – Dr.ssa Ceglia",
     text: letter(
       b.name,
@@ -105,26 +103,22 @@ export function movedMail(b: Booking): Message {
 }
 
 export const declineMail = (b: Booking): Message => ({
-  heading: "La tua richiesta di appuntamento",
   subject: "La tua richiesta di appuntamento – Dr.ssa Ceglia",
   text: letter(b.name, `purtroppo non posso confermare l'appuntamento che hai richiesto per ${when(b.starts_at)}.`),
 });
 
 export const cancelMail = (b: Booking): Message => ({
-  heading: "Appuntamento annullato",
   subject: "Appuntamento annullato – Dr.ssa Ceglia",
   text: letter(b.name, `ti avviso che il nostro appuntamento ${modeLabel(b)} di ${when(b.starts_at)} è annullato.`),
 });
 
 // Messaggio libero dalla scheda Pazienti.
 export const freeMail = (name: string): Message => ({
-  heading: "Un messaggio dallo studio",
   subject: "Messaggio dallo studio – Dr.ssa Ceglia",
   text: `Gentile ${name},\n\n\n\n${SIGNATURE}`,
 });
 
 export const requestMail = (name: string): Message => ({
-  heading: "Risposta alla tua richiesta",
   subject: "La tua richiesta di contatto – Dr.ssa Ceglia",
   text: letter(
     name,
@@ -141,6 +135,11 @@ const MAIL_ERRORS: Record<string, string> = {
     "Non so dire se l'email è partita. Prima di riprovare controlla se ne è arrivata una copia in info@jerardaceglia.it.",
   not_found: "Email non inviata: i dati non esistono più.",
   email_required: "Email non inviata: nella scheda manca l'indirizzo.",
+  too_large: "Allegati troppo grandi: al massimo 5 MB in tutto.",
+  invalid: "Controlla destinatario, oggetto e testo.",
+  mailbox_unavailable: "Non riesco a collegarmi alla casella Aruba. Riprova tra poco.",
+  message_gone: "Il messaggio non è più in questa cartella: aggiorna l'elenco.",
+  folder_missing: "Questa cartella non esiste ancora nella casella Aruba.",
   forbidden: "Sessione non valida: esci e rientra.",
 };
 export const mailError = (code: string): string | undefined => MAIL_ERRORS[code];

@@ -57,6 +57,68 @@ export function studioHtml(heading: string, text: string, button?: StudioButton)
 </body></html>`;
 }
 
+const FROM = { name: SENDER_NAME, address: THERAPIST_EMAIL };
+
+const smtp = (password: string) =>
+  nodemailer.createTransport({
+    host: SMTP_HOST,
+    port: SMTP_PORT,
+    secure: true,
+    auth: { user: THERAPIST_EMAIL, pass: password },
+    connectionTimeout: 15_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 30_000,
+    disableFileAccess: true,
+    disableUrlAccess: true,
+  });
+
+function failureCode(e: unknown): string {
+  // Solo codici tecnici: il messaggio d'errore può contenere l'indirizzo.
+  const { code, responseCode } = e as { code?: string; responseCode?: number };
+  console.error(JSON.stringify({ event: "studio_mail_failed", code: code ?? "unknown", status: responseCode ?? null }));
+  if (code === "EAUTH") return "mail_auth";
+  if (code === "EENVELOPE") return "mail_rejected";
+  // Collegamento caduto: non si può sapere se il messaggio è partito.
+  return "mail_uncertain";
+}
+
+// Email scritta dalla scheda «Posta»: l'oggetto è anche il titolo nel riquadro
+// verde. Restituisce il messaggio spedito, da conservare tra le inviate.
+export async function sendFromStudio(mail: {
+  to: string[];
+  subject: string;
+  text: string;
+  files: { filename: string; content: string; encoding: "base64"; contentType: string }[];
+  inReplyTo?: string;
+  references?: string[];
+}): Promise<{ code?: string; raw?: Uint8Array }> {
+  const password = Deno.env.get("ARUBA_SMTP_PASSWORD");
+  if (!password) return { code: "mail_not_configured" };
+  const transport = smtp(password);
+  try {
+    const composer = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: "windows" });
+    const { message } = await composer.sendMail({
+      from: FROM,
+      to: mail.to.map((address) => ({ name: "", address })),
+      subject: mail.subject,
+      text: mail.text,
+      html: studioHtml(mail.subject, mail.text),
+      attachments: mail.files,
+      inReplyTo: mail.inReplyTo,
+      references: mail.references,
+      disableFileAccess: true,
+      disableUrlAccess: true,
+    });
+    const raw = message as unknown as Uint8Array;
+    await transport.sendMail({ envelope: { from: THERAPIST_EMAIL, to: mail.to }, raw: raw as never });
+    return { raw };
+  } catch (e) {
+    return { code: failureCode(e) };
+  } finally {
+    transport.close();
+  }
+}
+
 // Invia e restituisce null, oppure il codice dell'errore.
 export async function sendStudioMail(mail: {
   to: string;
@@ -69,20 +131,10 @@ export async function sendStudioMail(mail: {
   const password = Deno.env.get("ARUBA_SMTP_PASSWORD");
   if (!password) return "mail_not_configured";
 
-  const transport = nodemailer.createTransport({
-    host: SMTP_HOST,
-    port: SMTP_PORT,
-    secure: true,
-    auth: { user: THERAPIST_EMAIL, pass: password },
-    connectionTimeout: 15_000,
-    greetingTimeout: 15_000,
-    socketTimeout: 30_000,
-    disableFileAccess: true,
-    disableUrlAccess: true,
-  });
+  const transport = smtp(password);
   try {
     await transport.sendMail({
-      from: { name: SENDER_NAME, address: THERAPIST_EMAIL },
+      from: FROM,
       to: { name: "", address: mail.to },
       ...(mail.copy && { bcc: { name: "", address: THERAPIST_EMAIL } }),
       subject: mail.subject,
@@ -91,13 +143,7 @@ export async function sendStudioMail(mail: {
     });
     return null;
   } catch (e) {
-    // Solo codici tecnici: il messaggio d'errore può contenere l'indirizzo.
-    const { code, responseCode } = e as { code?: string; responseCode?: number };
-    console.error(JSON.stringify({ event: "studio_mail_failed", code: code ?? "unknown", status: responseCode ?? null }));
-    if (code === "EAUTH") return "mail_auth";
-    if (code === "EENVELOPE") return "mail_rejected";
-    // Collegamento caduto: non si può sapere se il messaggio è partito.
-    return "mail_uncertain";
+    return failureCode(e);
   } finally {
     transport.close();
   }

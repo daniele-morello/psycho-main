@@ -1,6 +1,7 @@
-import { useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { isTentative, type BookingStatus, type CalendarData } from "@/admin/api";
 import { addDays, dayStart, hhmm, pad, rome, sameDay, toMin, TZ, WEEKDAYS, weekdayOf, ymdText, type YMD } from "@/admin/dates";
+import { patientColors, patientStyle } from "@/admin/patientColors";
 import { computeSlots, zonedToUtc } from "../../supabase/functions/_shared/slots";
 import { closedHoliday } from "../../supabase/functions/_shared/holidays";
 
@@ -18,6 +19,8 @@ const STATUS_TITLE: Partial<Record<BookingStatus, string>> = {
   confirmed: "Confermata",
   paid: "Confermata e pagata",
 };
+
+const monthShort = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, month: "short" });
 
 type Drag = { dx: number; dy: number; ms: number };
 
@@ -41,6 +44,13 @@ export default function WeekGrid({
   const scroller = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragEnd = useRef(0);
+
+  // Se non ci stanno tutti i giorni, si parte da quello dell'orario scelto.
+  useEffect(() => {
+    const column = scroller.current?.querySelector("[data-selected]")?.closest<HTMLElement>("[data-day]");
+    const box = scroller.current;
+    if (column && box) box.scrollLeft += column.getBoundingClientRect().left - box.getBoundingClientRect().left - 56;
+  }, []);
 
   const from = dayStart(days[0]);
   const to = dayStart(addDays(days[days.length - 1], 1));
@@ -158,6 +168,7 @@ export default function WeekGrid({
     return list.slice(i + 1).some(hit) ? { right: "50%" } : {};
   };
 
+  const colorOf = useMemo(() => patientColors(data.bookings.map((b) => b.name)), [data.bookings]);
   const sessionMs = data.settings.session_minutes * 60_000;
   const today = rome(Date.now());
 
@@ -167,8 +178,8 @@ export default function WeekGrid({
         <Legend className="border border-dashed border-sage-500 bg-sage-50" text="Libero" />
         <Legend className="bg-stone-300" text="Occupato nel tuo calendario" />
         <Legend className="bg-stripes border border-stone-300" text="Bloccato" />
-        <Legend className="bg-clay-200" text="Appuntamento" />
-        <Legend className="bg-clay-100 border border-dashed border-clay-400" text="Da confermare" />
+        <Legend className="bg-gradient-to-r from-sky-200 via-orange-200 to-fuchsia-200" text="Appuntamento, un colore per paziente" />
+        <Legend className="border border-dashed border-stone-500" text="Chiaro e tratteggiato: da confermare" />
         {selected.length > 0 && <Legend className="bg-sage-700" text="Scelta: tienila premuta per spostarla" />}
       </div>
       {data.google !== "ok" && (
@@ -177,7 +188,10 @@ export default function WeekGrid({
         </p>
       )}
       <div ref={scroller} className="overflow-x-auto overflow-y-hidden">
-        <div className={"flex pb-2 " + (days.length > 1 ? "min-w-[640px]" : "")}>
+        <div
+          className="flex pb-2"
+          style={{ minWidth: days.length > 1 ? 48 + days.length * (days.length > 7 ? 68 : 84) : undefined }}
+        >
           <div className="w-12 shrink-0 pt-10 sticky left-0 z-20 bg-white">
             <div className="relative" style={{ height }}>
               {Array.from({ length: (last - first) / 60 + 1 }, (_, i) => (
@@ -196,7 +210,7 @@ export default function WeekGrid({
             const holiday = closedHoliday(day.y, day.m, day.d, data.settings.closed_holidays ?? [], data.settings.patron_day);
             const isToday = sameDay(day, today);
             return (
-              <div key={ymdText(day)} className="flex-1 min-w-0 border-l border-stone-100" data-today={isToday || undefined}>
+              <div key={ymdText(day)} className="flex-1 min-w-0 border-l border-stone-100" data-day data-today={isToday || undefined}>
                 <div
                   className={
                     "h-10 px-1 text-center text-xs leading-tight pt-1 " +
@@ -204,6 +218,7 @@ export default function WeekGrid({
                   }
                 >
                   {WEEKDAYS[wd - 1]} {day.d}
+                  {day.d === 1 && ` ${monthShort.format(new Date(dayStart(day)))}`}
                   {holiday && (
                     <span className="block text-[10px] text-clay-800 truncate" title={holiday}>
                       festivo
@@ -270,11 +285,8 @@ export default function WeekGrid({
                               if (onBooking) onBooking(b.id);
                               else onPick(Date.parse(b.start));
                             }}
-                            className={
-                              "absolute inset-x-0.5 rounded text-[10px] leading-tight px-1 py-0.5 text-left align-top break-words overflow-hidden text-clay-900 " +
-                              (isTentative(b.status) ? "bg-clay-100 border border-dashed border-clay-400" : "bg-clay-200")
-                            }
-                            style={{ ...pos, ...lane(b, i, list) }}
+                            className="absolute inset-x-0.5 rounded text-[10px] leading-tight px-1 py-0.5 text-left align-top break-words overflow-hidden hover:brightness-95"
+                            style={{ ...patientStyle(colorOf(b.name), isTentative(b.status)), ...pos, ...lane(b, i, list) }}
                             title={`${b.name} · ${STATUS_TITLE[b.status] ?? ""}`}
                           >
                             {hhmm(rome(Date.parse(b.start)).minutes)} {b.name}

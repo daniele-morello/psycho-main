@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import type { Booking, CalendarData, PaymentSettings, RequestsApi } from "@/admin/api";
-import { addDays, DAY, dayStart, hhmm, mondayOf, monthFmt, parseYmd, rome, toMin, TZ, weekdayOf, ymdText, type YMD } from "@/admin/dates";
+import { addDays, DAY, dayStart, hhmm, parseYmd, rome, toMin, TZ, weekdayOf, ymdText, type YMD } from "@/admin/dates";
 import { mainRoot, type Patient } from "@/admin/patientList";
 import { checkTransfer, transferDraft, type TransferDraft } from "@/admin/transfer";
 import TransferFields from "@/admin/TransferFields";
@@ -29,8 +29,20 @@ const longFmt = new Intl.DateTimeFormat("it-IT", {
   minute: "2-digit",
 });
 
-const MAX_MATCHES = 6;
-const sameName = (a: Patient, b: Patient) =>
+const WINDOW = 14; // giorni mostrati, il primo è oggi
+const rangeFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, day: "numeric", month: "long" });
+const today = (): YMD => {
+  const { y, m, d } = rome(Date.now());
+  return { y, m, d };
+};
+// Inizio della finestra che contiene quel giorno, contando da oggi a blocchi di 14.
+const windowOf = (day: YMD): YMD => {
+  const first = today();
+  const n = Math.round((dayStart(day) - dayStart(first)) / DAY);
+  return addDays(first, Math.max(0, Math.floor(n / WINDOW)) * WINDOW);
+};
+
+const sameName = (a: { name: string; surname: string }, b: { name: string; surname: string }) =>
   `${a.name} ${a.surname}`.trim().toLowerCase() === `${b.name} ${b.surname}`.trim().toLowerCase();
 
 type Cadence = 0 | 1 | 2 | 4; // settimane tra una seduta e l'altra (0 = solo una)
@@ -78,6 +90,7 @@ export default function Scheduler({
   patients = [],
   payment = null,
   onDone,
+  onMove,
   onClose,
 }: {
   api: RequestsApi;
@@ -89,6 +102,8 @@ export default function Scheduler({
   payment?: PaymentSettings | null; // coordinate e prezzo di partenza del bonifico
   // created: appuntamento nuovo; mail = va avvisato il paziente via email
   onDone: (message: string, created?: { id: string; mail: boolean }) => void;
+  // Se presente, lo spostamento non si salva qui: prima si prepara l'email.
+  onMove?: (start: string, allowOverlap: boolean) => void;
   onClose: () => void;
 }) {
   // Senza prenotazione di partenza si crea il primo appuntamento di un paziente.
@@ -103,13 +118,8 @@ export default function Scheduler({
   }, [moving, suggestFrom, startAt]);
   const [patient, setPatient] = useState({ name: "", surname: "", email: "", phone: "" });
   const [linked, setLinked] = useState<Patient | null>(null); // paziente già in elenco
-  const matches = linked
-    ? []
-    : patients.filter(
-        (p) =>
-          p.name.toLowerCase().includes(patient.name.trim().toLowerCase()) &&
-          p.surname.toLowerCase().includes(patient.surname.trim().toLowerCase()),
-      );
+  // Nome scritto a mano uguale a uno già in elenco: si invita a usare il menù.
+  const alreadyListed = !linked && !!patient.name.trim() && !!patient.surname.trim() && patients.some((p) => sameName(p, patient));
   const link = (p: Patient | null) => {
     setLinked(p);
     setPatient({ name: p?.name ?? "", surname: p?.surname ?? "", email: p?.email ?? "", phone: p?.phone ?? "" });
@@ -122,8 +132,8 @@ export default function Scheduler({
   const person = moving ?? booking ?? patient;
   const selectedLabel = `${person.name} ${person.surname}`.trim();
 
-  const [week, setWeek] = useState<YMD>(() => mondayOf(initial.day));
-  const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(week, i)), [week]);
+  const [first, setFirst] = useState<YMD>(() => windowOf(initial.day));
+  const days = useMemo(() => Array.from({ length: WINDOW }, (_, i) => addDays(first, i)), [first]);
   const [weekData, setWeekData] = useState<CalendarData | null>(null);
   const [weekError, setWeekError] = useState("");
   const [date, setDate] = useState(ymdText(initial.day));
@@ -139,13 +149,13 @@ export default function Scheduler({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  // Settimana visibile.
+  // Periodo visibile.
   useEffect(() => {
     let alive = true;
     setWeekData(null);
     setWeekError("");
-    const from = dayStart(week);
-    const to = dayStart(addDays(week, 7));
+    const from = dayStart(first);
+    const to = dayStart(addDays(first, WINDOW));
     api
       .calendar(new Date(from).toISOString(), new Date(to).toISOString())
       .then((d) => alive && setWeekData(d))
@@ -153,7 +163,7 @@ export default function Scheduler({
     return () => {
       alive = false;
     };
-  }, [api, week, reload]);
+  }, [api, first, reload]);
 
   const minutes = weekData?.settings.session_minutes ?? seriesData?.settings.session_minutes ?? 50;
 
@@ -239,9 +249,10 @@ export default function Scheduler({
   const save = async () => {
     setAsking(false);
     const allowOverlap = chosen.some((o) => o.booked);
+    const iso = chosen.map((o) => new Date(o.start).toISOString());
+    if (moving && onMove) return onMove(iso[0], allowOverlap);
     setSaving(true);
     setError("");
-    const iso = chosen.map((o) => new Date(o.start).toISOString());
     const result: { code?: string; id?: string } = creating
       ? await api.createBooking({
           name: patient.name.trim(),
@@ -289,11 +300,7 @@ export default function Scheduler({
     }
     onDone(
       moving
-        ? moving.status === "proposed"
-          ? "Seduta spostata. Resta da confermare."
-          : moving.status === "pending"
-            ? "Richiesta spostata al nuovo orario. Resta da confermare: avvisa la persona del cambio."
-            : "Appuntamento spostato. L'email per avvisare la persona è pronta qui sotto, nella sua scheda."
+        ? "Seduta spostata. Resta da confermare."
         : chosen.length === 1
           ? "Seduta proposta. La troverai tra le cose da confermare una settimana prima."
           : `${chosen.length} sedute proposte. Ognuna comparirà tra le cose da confermare una settimana prima.`,
@@ -327,7 +334,25 @@ export default function Scheduler({
 
       {creating && (
         <div className="space-y-2">
-          <p className="text-sm text-stone-600">Paziente</p>
+          {patients.length > 0 && (
+            <label className="block text-sm">
+              <span className="block text-stone-600 mb-1">Paziente</span>
+              <select
+                value={linked?.key ?? ""}
+                onChange={(e) => link(patients.find((p) => p.key === e.target.value) ?? null)}
+                className="w-full sm:w-[calc(50%-0.375rem)] rounded-lg border border-stone-300 px-3 py-2 bg-white"
+              >
+                <option value="">Nuovo paziente</option>
+                {patients.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.name} {p.surname}
+                    {/* Stesso nome: un contatto per distinguerli. */}
+                    {patients.some((x) => x !== p && sameName(x, p)) ? ` · ${p.email ?? p.phone ?? "nessun contatto"}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="grid sm:grid-cols-2 gap-3">
             {(
               [
@@ -353,36 +378,15 @@ export default function Scheduler({
               </label>
             ))}
           </div>
-          {linked ? (
-            <p className="text-sm text-sage-800 bg-sage-50 border border-sage-200 rounded-lg px-3 py-2">
-              Paziente già in elenco: l'appuntamento si aggiunge alla sua scheda. Se cambi email o telefono, si aggiornano
-              anche lì.{" "}
-              <button type="button" onClick={() => link(null)} className="underline underline-offset-2">
-                Scegli un'altra persona
-              </button>
+          {linked && (
+            <p className="text-xs text-sage-800">
+              L'appuntamento si aggiunge alla sua scheda. Se cambi email o telefono, si aggiornano anche lì.
             </p>
-          ) : (
-            matches.length > 0 && (
-              <div>
-                <p className="text-xs text-stone-600 mb-1">Già in elenco: clicca sul nome per compilare i dati.</p>
-                <div className="flex flex-wrap gap-2">
-                  {matches.slice(0, MAX_MATCHES).map((p) => (
-                    <button key={p.key} type="button" className={secondary} onClick={() => link(p)}>
-                      {p.name} {p.surname}
-                      {/* Stesso nome: un contatto per distinguerli. */}
-                      {patients.some((x) => x !== p && sameName(x, p)) && (
-                        <span className="text-stone-500"> · {p.email ?? p.phone ?? "nessun contatto"}</span>
-                      )}
-                    </button>
-                  ))}
-                  {matches.length > MAX_MATCHES && (
-                    <span className="self-center text-xs text-stone-500">
-                      e altri {matches.length - MAX_MATCHES}: scrivi il nome per cercarli
-                    </span>
-                  )}
-                </div>
-              </div>
-            )
+          )}
+          {alreadyListed && (
+            <p className="text-sm text-clay-800 bg-clay-50 border border-clay-200 rounded-lg px-3 py-2">
+              C'è già un paziente con questo nome: se è la stessa persona, sceglila dal menù qui sopra.
+            </p>
           )}
           <p className="text-xs text-stone-500">
             * Obbligatorio. L'email serve solo per gli appuntamenti online. Niente note o motivi della richiesta.
@@ -392,11 +396,22 @@ export default function Scheduler({
 
       <div className="rounded-lg border border-stone-200 bg-white">
         <div className="flex items-center justify-between px-2 py-1 border-b border-stone-200">
-          <button onClick={() => setWeek((w) => addDays(w, -7))} className="p-2 text-stone-600 hover:text-stone-900" aria-label="Settimana precedente">
+          <button
+            onClick={() => setFirst((d) => windowOf(addDays(d, -WINDOW)))}
+            disabled={dayStart(first) <= dayStart(today())}
+            className="p-2 text-stone-600 hover:text-stone-900 disabled:opacity-30"
+            aria-label="14 giorni precedenti"
+          >
             <ChevronLeft className="w-5 h-5" />
           </button>
-          <p className="text-sm font-medium first-letter:uppercase">{monthFmt.format(new Date(dayStart(week) + 3 * DAY))}</p>
-          <button onClick={() => setWeek((w) => addDays(w, 7))} className="p-2 text-stone-600 hover:text-stone-900" aria-label="Settimana successiva">
+          <p className="text-sm font-medium">
+            {rangeFmt.format(new Date(dayStart(days[0])))} – {rangeFmt.format(new Date(dayStart(days[WINDOW - 1])))}
+          </p>
+          <button
+            onClick={() => setFirst((d) => addDays(d, WINDOW))}
+            className="p-2 text-stone-600 hover:text-stone-900"
+            aria-label="14 giorni successivi"
+          >
             <ChevronRight className="w-5 h-5" />
           </button>
         </div>
@@ -431,7 +446,7 @@ export default function Scheduler({
             onChange={(e) => {
               setDate(e.target.value);
               const d = parseYmd(e.target.value);
-              if (d) setWeek(mondayOf(d));
+              if (d) setFirst(windowOf(d));
             }}
             className="w-full rounded-lg border border-stone-300 px-3 py-2 bg-white"
           />
@@ -587,7 +602,7 @@ export default function Scheduler({
         moving.status !== "proposed" && (
           <p className="text-xs text-stone-600">
             L'appuntamento mantiene il suo stato{moving.status === "awaiting_payment" ? " e la scadenza del pagamento si adatta al nuovo orario" : ""}.
-            Il vecchio orario torna libero. Dopo lo spostamento ti preparo l'email per avvisare la persona.
+            Prima di spostarlo ti mostro l'email per avvisare la persona: fino ad allora non cambia nulla.
           </p>
         )
       ) : creating ? (
@@ -631,7 +646,7 @@ export default function Scheduler({
           ) : creating ? (
             patient.email.trim() ? (transfer ? "Crea e invia le coordinate" : "Crea e invia la conferma") : "Crea l'appuntamento"
           ) : moving ? (
-            "Sposta qui"
+            onMove ? "Continua" : "Sposta qui"
           ) : chosen.length > 1 ? (
             `Proponi ${chosen.length} sedute`
           ) : (

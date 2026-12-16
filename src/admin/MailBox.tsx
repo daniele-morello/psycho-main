@@ -5,12 +5,27 @@ import { mailErrorOr, type Message } from "@/admin/messages";
 
 // Email già pronta: si può inviare subito o modificare. Parte dalla casella dello
 // studio, con la stessa veste grafica di tutte le altre. Il testo non viene salvato.
+//
+// Con `pending` l'email accompagna un cambio (conferma, rifiuto, spostamento...)
+// che si salva solo premendo uno dei pulsanti: chiudendo il riquadro non cambia nulla.
+export type PendingChange = {
+  note: string; // cosa succede confermando
+  submit: string; // es. «Conferma»: diventa «Conferma e invia»
+  back: string; // pulsante che lascia tutto com'era
+  // Salva il cambio. Restituisce il testo da inviare, oppure l'errore.
+  apply: (text: string) => Promise<{ error: string } | { text: string }>;
+  onFailed: (message: Message, error: string) => void; // cambio salvato, email no
+  onSkipped: () => void; // cambio salvato, senza email
+};
+
 export default function MailBox({
   api,
   target,
   to,
   who,
   message,
+  failure = "",
+  pending,
   onText,
   onSent,
   onClose,
@@ -20,6 +35,8 @@ export default function MailBox({
   to: string | null; // null = nessuna email: si può solo copiare il testo
   who: string;
   message: Message;
+  failure?: string; // errore di un invio precedente
+  pending?: PendingChange;
   onText?: (text: string) => void; // per conservare la bozza
   onSent: (notice: string, sent: boolean) => void; // sent = false: solo copiato
   onClose: () => void;
@@ -27,24 +44,49 @@ export default function MailBox({
   const [subject, setSubject] = useState(message.subject);
   const [text, setText] = useState(message.text);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(failure);
+
+  const save = async (): Promise<string | null> => {
+    if (!pending) return text;
+    const result = await pending.apply(text);
+    if ("text" in result) return result.text;
+    setError(result.error);
+    return null;
+  };
 
   const send = async () => {
     setBusy(true);
     setError("");
-    const code = await api.sendMail(target, { ...message, subject, text }).then((x) => x.code, () => "mail_uncertain");
+    const body = await save();
+    if (body === null) return setBusy(false);
+    const mail = { ...message, subject, text: body };
+    const code = await api.sendMail(target, mail).then((x) => x.code, () => "mail_uncertain");
     setBusy(false);
-    if (code) setError(mailErrorOr(code));
-    else onSent(`Email inviata a ${to}. Una copia arriva in info@jerardaceglia.it.`, true);
+    if (!code) onSent(`Email inviata a ${to}. Una copia arriva in info@jerardaceglia.it.`, true);
+    else if (pending) pending.onFailed(mail, mailErrorOr(code));
+    else setError(mailErrorOr(code));
+  };
+
+  const skip = async () => {
+    setBusy(true);
+    setError("");
+    const body = await save();
+    setBusy(false);
+    if (body !== null) pending?.onSkipped();
   };
 
   const copy = async () => {
+    setError("");
     try {
       await navigator.clipboard.writeText(text);
-      onSent("Testo copiato: ora puoi mandarlo in un altro modo.", false);
     } catch {
       setError("Copia non riuscita: seleziona il testo e copialo a mano.");
+      return;
     }
+    setBusy(true);
+    const body = await save();
+    setBusy(false);
+    if (body !== null) onSent("Testo copiato: ora puoi mandarlo in un altro modo.", false);
   };
 
   const field =
@@ -64,6 +106,11 @@ export default function MailBox({
           {to ? `A ${to}, da info@jerardaceglia.it.` : "Non ha un'email: copia il testo e mandalo in un altro modo."}
         </span>
       </p>
+      {pending && (
+        <p className="rounded-lg border border-clay-200 bg-clay-50 px-3 py-2">
+          {pending.note} <strong>Finché non confermi qui sotto non cambia nulla.</strong>
+        </p>
+      )}
       {to && (
         <label className="block">
           <span className="block text-xs text-stone-600 mb-1">Oggetto</span>
@@ -104,12 +151,22 @@ export default function MailBox({
           className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-sage-700 text-white hover:bg-sage-800 disabled:opacity-60"
         >
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : to ? <Send className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-          {to ? "Invia" : "Copia il testo"}
+          {pending ? `${pending.submit} e ${to ? "invia" : "copia il testo"}` : to ? "Invia" : "Copia il testo"}
         </button>
+        {pending && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void skip()}
+            className="px-4 py-2 rounded-full border border-stone-300 bg-white"
+          >
+            {pending.submit} senza email
+          </button>
+        )}
         <button type="button" disabled={busy} onClick={onClose} className="px-4 py-2 rounded-full border border-stone-300 bg-white">
-          Non ora
+          {pending ? pending.back : "Non ora"}
         </button>
-        {to && (
+        {to && !pending && (
           <a
             href={`mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text.replace(/\n/g, "\r\n"))}`}
             className="self-center sm:ml-auto text-xs text-stone-600 underline underline-offset-2"

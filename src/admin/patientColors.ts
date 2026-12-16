@@ -1,0 +1,47 @@
+// Un colore per paziente nei calendari. Nasce dal nome mentre si disegna la
+// pagina: non si salva da nessuna parte. È solo un aiuto, il nome resta scritto.
+// Niente verde: è il colore degli orari liberi e di quello scelto.
+
+export type PatientColor = { solid: string; soft: string; line: string; text: string };
+
+// Otto tinte ben distinte; oltre otto persone insieme si ripetono più scure.
+const HUES = [212, 25, 285, 50, 335, 188, 255, 2];
+const shade = (solid: number) => (h: number): PatientColor => ({
+  solid: `hsl(${h} 72% ${solid}%)`,
+  soft: `hsl(${h} 70% ${solid + 7}%)`,
+  line: `hsl(${h} 50% 42%)`,
+  text: `hsl(${h} 60% 18%)`,
+});
+const PALETTE = [...HUES.map(shade(86)), ...HUES.map(shade(74))];
+
+const keyOf = (name: string) => name.trim().toLowerCase();
+function hash(s: string): number {
+  let h = 7;
+  for (const ch of s) h = (h * 31 + ch.codePointAt(0)!) % 1_000_003;
+  return h;
+}
+
+// Ognuno parte dal colore legato al suo nome; se nella stessa schermata è già
+// preso, passa al successivo. Oltre 16 persone insieme i colori si ripetono.
+export function patientColors(names: string[]): (name: string) => PatientColor {
+  const map = new Map<string, number>();
+  let used = new Set<number>();
+  for (const key of [...new Set(names.map(keyOf))].sort()) {
+    if (used.size === PALETTE.length) used = new Set();
+    const tier = used.size < HUES.length ? 0 : HUES.length;
+    let i = hash(key) % HUES.length;
+    while (used.has(tier + i)) i = (i + 1) % HUES.length;
+    i += tier;
+    used.add(i);
+    map.set(key, i);
+  }
+  return (name) => PALETTE[map.get(keyOf(name)) ?? hash(keyOf(name)) % HUES.length];
+}
+
+// Confermato: pieno, con una riga a sinistra. Da confermare: chiaro e tratteggiato.
+export const patientStyle = (c: PatientColor, tentative: boolean) => ({
+  color: c.text,
+  background: tentative ? c.soft : c.solid,
+  border: tentative ? `1px dashed ${c.line}` : "1px solid transparent",
+  borderLeft: tentative ? `1px dashed ${c.line}` : `3px solid ${c.line}`,
+});

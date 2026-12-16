@@ -34,11 +34,11 @@ export function json(request: Request, methods: string, status: number, body: Re
 export const MAX_BODY_BYTES = 20_000;
 
 // Legge il corpo JSON con un limite di dimensione. null se troppo grande o non valido.
-export async function readJson(request: Request): Promise<Record<string, unknown> | null> {
+export async function readJson(request: Request, max = MAX_BODY_BYTES): Promise<Record<string, unknown> | null> {
   const declared = request.headers.get("content-length");
-  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_BODY_BYTES)) return null;
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > max)) return null;
   const text = await request.text().catch(() => null);
-  if (text === null || text.length > MAX_BODY_BYTES) return null;
+  if (text === null || text.length > max) return null;
   try {
     const parsed = JSON.parse(text);
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : null;

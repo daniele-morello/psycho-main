@@ -10,6 +10,7 @@ import Payment from "@/admin/Payment";
 import Admins from "@/admin/Admins";
 import Bookings, { type BookingFocus } from "@/admin/Bookings";
 import CalendarView from "@/admin/CalendarView";
+import Mail from "@/admin/Mail";
 import Patients from "@/admin/Patients";
 import { bookingTodo, supabaseApi, type RequestsApi } from "@/admin/api";
 
@@ -400,7 +401,7 @@ export function Shell({
   api: RequestsApi;
   demo?: boolean;
 }) {
-  type Tab = "calendar" | "admins" | "bookings" | "patients" | "requests" | "settings" | "blocks" | "availability" | "payment";
+  type Tab = "calendar" | "mail" | "admins" | "bookings" | "patients" | "requests" | "settings" | "blocks" | "availability" | "payment";
   const [tab, setTab] = useState<Tab>("calendar");
   const [focus, setFocus] = useState<BookingFocus | undefined>();
   const go = (next: Tab, target?: BookingFocus) => {
@@ -410,6 +411,12 @@ export function Shell({
   };
   const [todo, setTodo] = useState({ pending: 0, proposedDue: 0, linkMissing: 0, awaiting: 0, toPay: 0 });
   const [newRequests, setNewRequests] = useState(0);
+  const [unread, setUnread] = useState(0);
+
+  // La posta si controlla all'apertura e dalla sua scheda, non ogni due minuti.
+  useEffect(() => {
+    api.mailUnread().then(setUnread, () => undefined); // l'errore si vede nella scheda
+  }, [api]);
 
   // Promemoria sempre visibile: prenotazioni e sedute da confermare, link non inviati.
   const refreshTodo = useCallback(async () => {
@@ -451,6 +458,7 @@ export function Shell({
     { id: "bookings", label: "Prenotazioni", badge: todo.pending + todo.proposedDue + todo.linkMissing, hint: "da gestire" },
     { id: "patients", label: "Pazienti", badge: todo.toPay, hint: "sedute svolte da pagare" },
     { id: "requests", label: "Richieste", badge: newRequests, hint: "nuove" },
+    { id: "mail", label: "Posta", badge: unread, hint: "da leggere" },
     { id: "settings", label: "Impostazioni prenotazioni" },
     { id: "blocks", label: "Blocchi" },
     { id: "availability", label: "Disponibilità" },
@@ -522,6 +530,8 @@ export function Shell({
         <Patients api={api} onChange={() => void refreshTodo()} />
       ) : tab === "requests" ? (
         <Requests api={api} newCount={newRequests} onChange={() => void refreshRequests()} />
+      ) : tab === "mail" ? (
+        <Mail api={api} onUnread={setUnread} />
       ) : tab === "settings" ? (
         <Settings api={api} />
       ) : tab === "blocks" ? (

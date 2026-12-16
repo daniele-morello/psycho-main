@@ -160,7 +160,7 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                 >
                   <span className="flex items-center justify-between gap-2">
                     <span className="font-medium">
-                      {p.surname} {p.name}
+                      {p.name} {p.surname}
                     </span>
                     <ChevronDown className={"w-4 h-4 text-stone-500 transition-transform " + (isOpen ? "rotate-180" : "")} />
                   </span>

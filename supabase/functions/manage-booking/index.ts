@@ -92,9 +92,11 @@ async function overlapsBooking(supabase: SupabaseClient, start: number, end: num
   return (data ?? []).length > 0;
 }
 
-// Coordinate e prezzo scelti per questa sola richiesta; senza, valgono quelli
+type TransferSettings = Settings & { bank_reason?: string | null };
+
+// Coordinate, prezzo e causale scelti per questa sola richiesta; senza, valgono quelli
 // delle impostazioni. null = dati non validi.
-function withTransferDetails(settings: Settings, details: unknown): Settings | null {
+function withTransferDetails(settings: Settings, details: unknown): TransferSettings | null {
   if (details === undefined || details === null) return settings;
   if (typeof details !== "object") return null;
   const d = details as Record<string, unknown>;
@@ -103,14 +105,17 @@ function withTransferDetails(settings: Settings, details: unknown): Settings | n
   const price = d.price_cents;
   if (holder.length < 2 || holder.length > 100 || !/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban)) return null;
   if (typeof price !== "number" || !Number.isInteger(price) || price < 100 || price > 100_000) return null;
-  return { ...settings, bank_holder: holder, bank_iban: iban, online_price_cents: price };
+  // Si salva solo la causale cambiata a mano: senza, vale quella automatica.
+  const reason = text(d.reason, 140).replace(/\s+/g, " ");
+  if (reason.length > 140) return null;
+  return { ...settings, bank_holder: holder, bank_iban: iban, online_price_cents: price, bank_reason: reason || null };
 }
 
 // Richiesta di bonifico: prezzo, coordinate e scadenza, oppure il motivo per cui
 // non si può chiedere. Le coordinate restano sulla prenotazione: un reinvio usa
 // sempre le stesse.
 function paymentRequest(
-  settings: Settings,
+  settings: TransferSettings,
   start: number,
   now: number,
 ): { code: string } | { patch: Record<string, unknown> } {
@@ -126,6 +131,7 @@ function paymentRequest(
       price_cents: settings.online_price_cents,
       bank_holder: settings.bank_holder,
       bank_iban: settings.bank_iban,
+      bank_reason: settings.bank_reason ?? null,
       payment_deadline: new Date(deadline).toISOString(),
     },
   };
@@ -411,6 +417,7 @@ Deno.serve(async (request: Request) => {
       payment_deadline: null,
       bank_holder: null,
       bank_iban: null,
+      bank_reason: null,
     };
     if (transfer) {
       const { data: s } = await supabase.from("booking_settings").select("*").single();

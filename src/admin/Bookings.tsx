@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { AlertTriangle, CalendarPlus, Clock, Loader2, Mail, Phone, RefreshCw, Repeat } from "lucide-react";
+import { AlertTriangle, Banknote, CalendarCheck, CalendarPlus, Clock, Loader2, Mail, Phone, RefreshCw, Repeat } from "lucide-react";
 import {
   isProposedDue,
   type Booking,
@@ -9,8 +9,9 @@ import {
   type RequestsApi,
   type TransferDetails,
 } from "@/admin/api";
-import MailBox from "@/admin/MailBox";
+import MailBox, { type PendingChange } from "@/admin/MailBox";
 import {
+  autoReason,
   cancelMail,
   confirmMail,
   declineMail,
@@ -29,6 +30,8 @@ import { checkTransfer, transferDraft, type TransferDraft } from "@/admin/transf
 import TransferFields from "@/admin/TransferFields";
 import { formatEuro } from "@/lib/paymentText";
 
+const HOUR = 3_600_000;
+
 function remaining(iso: string): string {
   const ms = Date.parse(iso) - Date.now();
   if (ms <= 0) return "scaduta";
@@ -46,10 +49,25 @@ const ERRORS: Record<string, string> = {
     "Non c'è più tempo per il bonifico prima della seduta: sposta l'appuntamento più avanti oppure confermalo senza bonifico.",
   wrong_status: "La prenotazione è cambiata nel frattempo. Ho aggiornato l'elenco.",
   forbidden: "Sessione non valida: esci e rientra.",
+  slot_taken: "Quell'orario è stato occupato nel frattempo: riapri «Sposta» e scegline un altro.",
+  not_found: "La prenotazione non esiste più. Ho aggiornato l'elenco.",
 };
 
 type MailKind = "confirm" | "transfer" | "moved" | "decline" | "cancel";
-type OpenMail = { id: string; kind: MailKind };
+// Cambio ancora da salvare: si applica solo quando si conferma nel riquadro dell'email.
+type Change = {
+  preview: Booking; // la prenotazione come sarà: serve al testo dell'email
+  note: string;
+  submit: string;
+  done: string; // esito quando si salva senza email
+  run: () => Promise<{ code?: string }>;
+};
+type OpenMail = {
+  id: string;
+  kind: MailKind;
+  change?: Change;
+  failed?: { message: Message; error: string }; // cambio salvato, email non partita
+};
 function messageFor(kind: MailKind, b: Booking, payment: PaymentSettings | null): Message {
   if (kind === "transfer") return transferMail(b, payment);
   if (kind === "moved") return movedMail(b);
@@ -73,8 +91,6 @@ export default function Bookings({
   const [payment, setPayment] = useState<PaymentSettings | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [confirmDecline, setConfirmDecline] = useState<string | null>(null);
-  const [confirmCancel, setConfirmCancel] = useState<string | null>(null);
   const [mail, setMail] = useState<OpenMail | null>(null); // email pronta da inviare
   const [cardNote, setCardNote] = useState<{ id: string; text: string } | null>(null);
   const [askSent, setAskSent] = useState<string | null>(null);
@@ -84,8 +100,6 @@ export default function Bookings({
   const [notice, setNotice] = useState("");
   const [confirmSkip, setConfirmSkip] = useState<{ id: string; series: boolean } | null>(null);
   const [askTransfer, setAskTransfer] = useState<{ id: string; draft: TransferDraft; tried: boolean } | null>(null);
-  const [confirmNoTransfer, setConfirmNoTransfer] = useState<string | null>(null);
-  const [confirmPaid, setConfirmPaid] = useState<string | null>(null);
   const [creating, setCreating] = useState(!!focus && "create" in focus);
   const focused = useRef(false);
 
@@ -180,13 +194,16 @@ export default function Bookings({
         suggestFrom={lastSession(b)}
         onClose={() => setPlanner(null)}
         onDone={async (message) => {
-          const moved = planner.kind === "move" && b.status !== "proposed";
           setPlanner(null);
           setNotice(message);
           await load();
           onChange();
-          if (moved) setMail({ id: b.id, kind: "moved" });
         }}
+        onMove={
+          planner.kind === "move" && b.status !== "proposed"
+            ? (start, allowOverlap) => prepareMove(b, start, allowOverlap)
+            : undefined
+        }
       />
     );
 
@@ -197,9 +214,7 @@ export default function Bookings({
       <button
         className={primary}
         disabled={busy === b.id}
-        onClick={async () => {
-          if (await act("confirm", b, false)) setMail({ id: b.id, kind: "confirm" });
-        }}
+        onClick={() => prepareConfirm(b)}
       >
         Conferma
       </button>
@@ -207,7 +222,10 @@ export default function Bookings({
         className={secondary}
         disabled={busy === b.id}
         aria-expanded={askTransfer?.id === b.id}
-        onClick={() => setAskTransfer({ id: b.id, draft: transferDraft(payment), tried: false })}
+        onClick={() => {
+          setMail(null);
+          setAskTransfer({ id: b.id, draft: transferDraft(payment), tried: false });
+        }}
       >
         Chiedi il bonifico
       </button>
@@ -222,7 +240,7 @@ export default function Bookings({
       <div className="mt-3 space-y-3">
         <TransferFields
           value={askTransfer.draft}
-          reason={reasonFor(b)}
+          reason={autoReason(b)}
           onChange={(draft) => setAskTransfer({ ...askTransfer, draft })}
         />
         {askTransfer.tried && errors.length > 0 && (
@@ -236,15 +254,12 @@ export default function Bookings({
           <button
             className={primary}
             disabled={busy === b.id}
-            onClick={async () => {
-              if (errors.length) return setAskTransfer({ ...askTransfer, tried: true });
-              if (await act("confirm", b, true, details)) {
-                setAskTransfer(null);
-                setMail({ id: b.id, kind: "transfer" });
-              }
+            onClick={() => {
+              if (errors.length) setAskTransfer({ ...askTransfer, tried: true });
+              else prepareTransfer(b, details);
             }}
           >
-            Accetta e chiedi il bonifico
+            Continua
           </button>
           <button className={secondary} onClick={() => setAskTransfer(null)}>
             Annulla
@@ -260,6 +275,7 @@ export default function Bookings({
       disabled={busy === b.id}
       onClick={() => {
         setNotice("");
+        setMail(null);
         setPlanner({ kind: "move", id: b.id });
       }}
     >
@@ -267,29 +283,90 @@ export default function Bookings({
     </button>
   );
 
-  const noTransferBox = (b: Booking) => (
-    <div className="mt-3 rounded-lg border border-clay-200 bg-clay-50 px-3 py-2 text-sm">
-      <p className="mb-2">
-        Confermare l'appuntamento <strong>senza aspettare il bonifico</strong>?
-        {b.link_sent_at ? " Hai già inviato le coordinate: avvisa la persona che il bonifico non serve più." : ""}
-      </p>
-      <div className="flex gap-2">
-        <button
-          className={primary}
-          disabled={busy === b.id}
-          onClick={async () => {
-            setConfirmNoTransfer(null);
-            if (await act("confirm", b, false)) setMail({ id: b.id, kind: "confirm" });
-          }}
-        >
-          Sì, conferma
-        </button>
-        <button className={secondary} onClick={() => setConfirmNoTransfer(null)}>
-          No
-        </button>
-      </div>
-    </div>
-  );
+  // Ogni cambio che avvisa il paziente passa dal riquadro dell'email e si salva
+  // solo da lì: chiudendolo la prenotazione resta com'era.
+  const prepare = (b: Booking, kind: MailKind, change: Change) => {
+    setError("");
+    setNotice("");
+    setCardNote(null);
+    setAskSent(null);
+    setAskTransfer(null);
+    setPlanner(null);
+    setMail({ id: b.id, kind, change });
+  };
+  const prepareConfirm = (b: Booking) =>
+    prepare(b, "confirm", {
+      preview: { ...b, status: "confirmed", price_cents: null, payment_deadline: null },
+      note:
+        b.status === "awaiting_payment"
+          ? `L'appuntamento diventa confermato senza aspettare il bonifico.${b.link_sent_at ? " Hai già inviato le coordinate: avvisa la persona che il bonifico non serve più." : ""}`
+          : "L'appuntamento diventa confermato.",
+      submit: "Conferma",
+      done: "Appuntamento confermato, senza inviare email.",
+      run: () => api.manageBooking("confirm", b.id, false),
+    });
+  const preparePaid = (b: Booking) =>
+    prepare(b, "confirm", {
+      preview: { ...b, status: "paid" },
+      note: `Hai ricevuto il bonifico${b.price_cents ? ` di ${formatEuro(b.price_cents)}` : ""} con causale «${reasonFor(b)}»? L'appuntamento diventa confermato e pagato.`,
+      submit: "Conferma",
+      done: "Appuntamento confermato e pagato, senza inviare email.",
+      run: () => api.manageBooking("mark_paid", b.id),
+    });
+  const prepareTransfer = (b: Booking, details: TransferDetails) => {
+    if (!payment) return setError("Non riesco a leggere i dati di «Pagamento e disdetta». Aggiorna l'elenco e riprova.");
+    // Stesso calcolo di manage-booking; al salvataggio vale la scadenza del server.
+    const deadline = Math.min(
+      Date.now() + payment.payment_window_hours * HOUR,
+      Date.parse(b.starts_at) - payment.payment_cutoff_hours * HOUR,
+    );
+    if (deadline <= Date.now()) return setError(ERRORS.too_late_to_pay);
+    prepare(b, "transfer", {
+      preview: {
+        ...b,
+        status: "awaiting_payment",
+        price_cents: details.price_cents,
+        bank_holder: details.holder,
+        bank_iban: details.iban,
+        bank_reason: details.reason,
+        payment_deadline: new Date(deadline).toISOString(),
+      },
+      note: "L'appuntamento va in «In attesa di bonifico».",
+      submit: "Accetta",
+      done: "Appuntamento in attesa di bonifico: le coordinate non sono state inviate.",
+      run: () => api.manageBooking("confirm", b.id, true, details),
+    });
+  };
+  const prepareMove = (b: Booking, start: string, allowOverlap: boolean) => {
+    const cutoff = Date.parse(start) - (payment?.payment_cutoff_hours ?? 24) * HOUR;
+    prepare(b, "moved", {
+      preview: {
+        ...b,
+        starts_at: start,
+        payment_deadline: b.payment_deadline && new Date(Math.min(Date.parse(b.payment_deadline), cutoff)).toISOString(),
+      },
+      note: `L'appuntamento passa da ${when(b.starts_at)} a ${when(start)}. Il vecchio orario torna libero.`,
+      submit: "Sposta",
+      done: "Appuntamento spostato, senza inviare email.",
+      run: () => api.move(b.id, start, allowOverlap),
+    });
+  };
+  const prepareDecline = (b: Booking) =>
+    prepare(b, "decline", {
+      preview: b,
+      note: "La richiesta viene rifiutata e l'orario torna libero.",
+      submit: "Rifiuta",
+      done: "Richiesta rifiutata, senza inviare email.",
+      run: () => api.manageBooking("decline", b.id),
+    });
+  const prepareCancel = (b: Booking) =>
+    prepare(b, "cancel", {
+      preview: b,
+      note: `L'appuntamento viene annullato e l'orario torna libero.${b.status === "paid" ? " L'eventuale rimborso va fatto con un bonifico." : ""}`,
+      submit: "Annulla l'appuntamento",
+      done: "Appuntamento annullato, senza inviare email.",
+      run: () => api.manageBooking("cancel", b.id),
+    });
 
   const seriesLabel = (b: Booking) => {
     if (!b.series_id) return null;
@@ -310,34 +387,77 @@ export default function Bookings({
         )
       : [];
 
-  const mailSent = async (b: Booking, kind: MailKind, text: string, sent: boolean) => {
+  const refresh = async () => {
+    await load();
+    onChange();
+  };
+  const mailSent = async (b: Booking, open: OpenMail, text: string, sent: boolean) => {
+    const { kind } = open;
     setMail(null);
     if (kind === "transfer" && sent) await act("link_sent", b);
+    else if (open.change) await refresh();
     if (kind === "transfer" && !sent) setAskSent(b.id);
     if (kind === "decline" || kind === "cancel") setNotice(text);
     else setCardNote({ id: b.id, text });
   };
-  const mailBox = (b: Booking, kind: MailKind) => (
+  const pendingChange = (b: Booking, open: OpenMail): PendingChange | undefined => {
+    const { change } = open;
+    if (!change) return undefined;
+    return {
+      note: change.note,
+      submit: change.submit,
+      back: open.kind === "cancel" ? "Torna indietro" : "Annulla",
+      apply: async (text) => {
+        const { code } = await change.run().catch(() => ({ code: "error" }));
+        if (code === "wrong_status" || code === "not_found") {
+          setMail(null);
+          setError(ERRORS[code]);
+          await refresh();
+          window.scrollTo(0, 0); // l'errore è in cima
+        }
+        if (code) return { error: ERRORS[code] ?? "L'operazione non è riuscita. Riprova." };
+        // La scadenza del bonifico parte da adesso, non da quando si è aperta l'email.
+        const shown = change.preview.payment_deadline;
+        if (!shown) return { text };
+        const saved = (await api.listBookings().catch(() => [])).find((x) => x.id === b.id)?.payment_deadline;
+        return { text: saved ? text.replace(shortWhen(shown), shortWhen(saved)) : text };
+      },
+      onFailed: async (message, error) => {
+        await refresh();
+        setMail({ id: b.id, kind: open.kind, failed: { message, error: `Il cambio è salvato, ma l'email no. ${error}` } });
+      },
+      onSkipped: async () => {
+        setMail(null);
+        await refresh();
+        if (open.kind === "decline" || open.kind === "cancel") setNotice(change.done);
+        else setCardNote({ id: b.id, text: change.done });
+      },
+    };
+  };
+  const mailBox = (b: Booking, open: OpenMail) => (
     <div id={`mail-${b.id}`}>
       <MailBox
-        key={`${b.id}-${kind}`}
+        key={`${b.id}-${open.kind}-${open.change ? "change" : open.failed ? "failed" : "mail"}`}
         api={api}
         target={{ booking_id: b.id }}
         to={b.email}
         who={`${b.name} ${b.surname}`}
-        message={messageFor(kind, b, payment)}
+        message={open.failed?.message ?? messageFor(open.kind, open.change?.preview ?? b, payment)}
+        failure={open.failed?.error}
+        pending={pendingChange(b, open)}
         onClose={() => setMail(null)}
-        onSent={(text, sent) => void mailSent(b, kind, text, sent)}
+        onSent={(text, sent) => void mailSent(b, open, text, sent)}
       />
     </div>
   );
   const openMail = (b: Booking, kind: MailKind) => {
     setNotice("");
     setCardNote(null);
+    setPlanner(null);
     setMail({ id: b.id, kind });
   };
   // Rifiutati e annullati finiscono in archivio: la loro email sta in cima.
-  const detached = mail && (mail.kind === "decline" || mail.kind === "cancel") ? rows.find((x) => x.id === mail.id) : undefined;
+  const detached = mail && rows.find((x) => x.id === mail.id && (x.status === "declined" || x.status === "cancelled"));
 
   // Nuovo appuntamento: se c'è l'email, la conferma o le coordinate partono da sole.
   const afterCreate = async (message: string, created?: { id: string; mail: boolean }) => {
@@ -401,8 +521,7 @@ export default function Bookings({
       )}
       {extra}
       {(b.status === "pending" || b.status === "proposed") && transferBox(b)}
-      {confirmNoTransfer === b.id && noTransferBox(b)}
-      {mail?.id === b.id && !detached && mailBox(b, mail.kind)}
+      {mail?.id === b.id && !detached && mailBox(b, mail)}
       {cardNote?.id === b.id && (
         <p role="status" className="mt-3 text-sm text-sage-800 bg-sage-50 border border-sage-200 rounded-lg px-3 py-2">
           {cardNote.text}
@@ -432,7 +551,7 @@ export default function Bookings({
   );
 
   return (
-    <main className="max-w-3xl mx-auto px-4 py-6 space-y-8">
+    <main className={(creating || planner ? "max-w-6xl" : "max-w-3xl") + " mx-auto px-4 py-6 space-y-8"}>
       <div className="flex items-center justify-between">
         <p className="text-sm text-stone-600">
           Da confermare: <strong>{pending.length}</strong> · In attesa di bonifico: <strong>{awaiting.length}</strong>
@@ -476,10 +595,10 @@ export default function Bookings({
         </p>
       )}
 
-      {mail && detached && mailBox(detached, mail.kind)}
+      {mail && detached && mailBox(detached, mail)}
 
-      <section>
-        <h2 className="text-lg font-medium mb-3">Da confermare</h2>
+      <section className={panel + " border-clay-300 bg-clay-100"}>
+        <SectionTitle icon={<Clock className="w-5 h-5" />} color="bg-clay-600" title="Da confermare" count={pending.length} />
         {pending.length === 0 ? (
           <p className="text-sm text-stone-500">Nessuna prenotazione da confermare.</p>
         ) : (
@@ -503,32 +622,13 @@ export default function Bookings({
                     <Clock className="w-3.5 h-3.5" /> Da confermare entro {shortWhen(b.confirm_deadline ?? b.starts_at)} (
                     {remaining(b.confirm_deadline ?? b.starts_at)}). Poi si annulla da sola.
                   </p>
-                  {confirmDecline === b.id ? (
-                    <div className="flex flex-wrap gap-2 items-center text-sm">
-                      <span>Rifiutare la richiesta? L'orario torna libero.</span>
-                      <button
-                        className={danger}
-                        disabled={busy === b.id}
-                        onClick={async () => {
-                          setConfirmDecline(null);
-                          if (await act("decline", b)) setMail({ id: b.id, kind: "decline" });
-                        }}
-                      >
-                        Sì, rifiuta
-                      </button>
-                      <button className={secondary} onClick={() => setConfirmDecline(null)}>
-                        Annulla
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-2">
-                      {confirmButtons(b)}
-                      {moveButton(b)}
-                      <button className={secondary} disabled={busy === b.id} onClick={() => setConfirmDecline(b.id)}>
-                        Rifiuta
-                      </button>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {confirmButtons(b)}
+                    {moveButton(b)}
+                    <button className={secondary} disabled={busy === b.id} onClick={() => prepareDecline(b)}>
+                      Rifiuta
+                    </button>
+                  </div>
                 </>,
               ),
             )}
@@ -552,8 +652,8 @@ export default function Bookings({
       )}
 
       {awaiting.length > 0 && (
-        <section>
-          <h2 className="text-lg font-medium mb-3">In attesa di bonifico</h2>
+        <section className={panel + " border-dashed border-stone-400 bg-white"}>
+          <SectionTitle icon={<Banknote className="w-5 h-5" />} color="bg-stone-600" title="In attesa di bonifico" count={awaiting.length} />
           <ul className="space-y-3">
             {awaiting.map((b) =>
               card(
@@ -573,17 +673,17 @@ export default function Bookings({
                     Causale da cercare nell'estratto conto: «{reasonFor(b)}».
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    <button className={primary} disabled={busy === b.id} onClick={() => setConfirmPaid(b.id)}>
+                    <button className={primary} disabled={busy === b.id} onClick={() => preparePaid(b)}>
                       Bonifico ricevuto
                     </button>
                     <button className={secondary} disabled={busy === b.id} onClick={() => openMail(b, "transfer")}>
                       {b.link_sent_at ? "Reinvia le coordinate" : "Invia le coordinate per il bonifico"}
                     </button>
                     {moveButton(b)}
-                    <button className={secondary} disabled={busy === b.id} onClick={() => setConfirmNoTransfer(b.id)}>
+                    <button className={secondary} disabled={busy === b.id} onClick={() => prepareConfirm(b)}>
                       Conferma senza bonifico
                     </button>
-                    <button className={secondary} disabled={busy === b.id} onClick={() => setConfirmCancel(b.id)}>
+                    <button className={secondary} disabled={busy === b.id} onClick={() => prepareCancel(b)}>
                       Annulla appuntamento
                     </button>
                   </div>
@@ -592,30 +692,6 @@ export default function Bookings({
                       setAskSent(null);
                       await act("link_sent", b);
                     })}
-                  {confirmPaid === b.id && (
-                    <div className="mt-3 rounded-lg border border-sage-200 bg-sage-50 px-3 py-2 text-sm">
-                      <p className="mb-2">
-                        Hai ricevuto il bonifico{b.price_cents ? ` di ${formatEuro(b.price_cents)}` : ""} con causale «
-                        {reasonFor(b)}»? L'appuntamento diventa confermato.
-                      </p>
-                      <div className="flex gap-2">
-                        <button
-                          className={primary}
-                          disabled={busy === b.id}
-                          onClick={async () => {
-                            setConfirmPaid(null);
-                            if (await act("mark_paid", b)) setMail({ id: b.id, kind: "confirm" });
-                          }}
-                        >
-                          Sì, confermalo
-                        </button>
-                        <button className={secondary} onClick={() => setConfirmPaid(null)}>
-                          No
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  {confirmCancel === b.id && cancelBox(b)}
                 </>,
               ),
             )}
@@ -623,8 +699,8 @@ export default function Bookings({
         </section>
       )}
 
-      <section>
-        <h2 className="text-lg font-medium mb-3">Appuntamenti confermati</h2>
+      <section className={panel + " border-sage-300 bg-sage-100"}>
+        <SectionTitle icon={<CalendarCheck className="w-5 h-5" />} color="bg-sage-700" title="Appuntamenti confermati" count={upcoming.length} />
         {upcoming.length === 0 ? (
           <p className="text-sm text-stone-500">Nessun appuntamento in programma.</p>
         ) : (
@@ -650,11 +726,10 @@ export default function Bookings({
                       Scrivi la conferma
                     </button>
                     {moveButton(b)}
-                    <button className={secondary} disabled={busy === b.id} onClick={() => setConfirmCancel(b.id)}>
+                    <button className={secondary} disabled={busy === b.id} onClick={() => prepareCancel(b)}>
                       Annulla appuntamento
                     </button>
                   </div>
-                  {confirmCancel === b.id && cancelBox(b)}
                 </>,
               ),
             )}
@@ -723,30 +798,18 @@ export default function Bookings({
       </>
     );
   }
+}
 
-  function cancelBox(b: Booking) {
-    return (
-      <div className="mt-3 flex flex-wrap gap-2 items-center text-sm">
-        <span>
-          Annullare l'appuntamento? L'orario torna libero.
-          {b.status === "paid" ? " L'eventuale rimborso va fatto con un bonifico." : ""}
-        </span>
-        <button
-          className={danger}
-          disabled={busy === b.id}
-          onClick={async () => {
-            setConfirmCancel(null);
-            if (await act("cancel", b)) setMail({ id: b.id, kind: "cancel" });
-          }}
-        >
-          Sì, annulla
-        </button>
-        <button className={secondary} onClick={() => setConfirmCancel(null)}>
-          No
-        </button>
-      </div>
-    );
-  }
+// Ogni gruppo ha il suo riquadro colorato, per non confonderli.
+const panel = "rounded-2xl border-2 p-3 sm:p-5";
+function SectionTitle({ icon, color, title, count }: { icon: ReactNode; color: string; title: string; count: number }) {
+  return (
+    <h2 className="text-lg font-semibold mb-4 flex items-center gap-2.5">
+      <span className={"w-9 h-9 rounded-full text-white inline-flex items-center justify-center shrink-0 " + color}>{icon}</span>
+      <span className="grow">{title}</span>
+      <span className={"min-w-7 h-7 px-2 rounded-full text-white text-sm leading-7 text-center " + color}>{count}</span>
+    </h2>
+  );
 }
 
 const STATUS_TEXT: Record<string, string> = {

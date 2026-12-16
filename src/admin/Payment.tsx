@@ -178,7 +178,8 @@ export default function Payment({ api }: { api: RequestsApi }) {
             Seduta di psicoterapia <em>modalità</em> <em>Nome Cognome</em>
           </p>
           <p className="text-xs text-stone-500 mt-1">
-            Si compila da sola: «in presenza» oppure «online», con nome e cognome del paziente. Resta scritta negli estratti
+            Si compila da sola: «in presenza» oppure «online», con nome e cognome del paziente. Quando chiedi un bonifico
+            puoi cambiarla per quella volta. Resta scritta negli estratti
             conto tuoi e del paziente.
           </p>
         </div>

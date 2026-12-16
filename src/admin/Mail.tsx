@@ -1,0 +1,521 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { ArrowLeft, Loader2, Paperclip, PenLine, RefreshCw, Reply, Search, Send, Trash2, X } from "lucide-react";
+import type { MailAddress, MailFolder, MailMessage, MailPage, MailSummary, RequestsApi } from "@/admin/api";
+import { hasRemoteImages, safeMailHtml } from "@/admin/mailHtml";
+import { mailErrorOr, SIGNATURE } from "@/admin/messages";
+
+// Casella info@jerardaceglia.it. I messaggi restano su Aruba: qui si leggono al
+// momento e non si salva nulla, né nel database né nel browser.
+
+const FOLDERS: { id: MailFolder; label: string }[] = [
+  { id: "inbox", label: "In arrivo" },
+  { id: "sent", label: "Inviate" },
+  { id: "junk", label: "Spam" },
+  { id: "trash", label: "Cestino" },
+];
+const MAX_TEXT = 20_000; // uguale a supabase/functions/mailbox
+const MAX_FILES = 5_000_000;
+const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
+
+const dateFmt = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const fullFmt = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", dateStyle: "full", timeStyle: "short" });
+const who = (a: MailAddress | null | undefined) => a?.name || a?.address || "Mittente sconosciuto";
+const full = (a: MailAddress) => (a.name ? `${a.name} <${a.address}>` : a.address);
+const sizeText = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
+// Errore di lettura: non riguarda un invio, quindi mai «non so se è partita».
+const readError = (e: unknown) => {
+  const code = (e as Error).message;
+  if (code === "mail_auth") return "La casella ha rifiutato la password. Se è stata cambiata di recente va aggiornata anche su Supabase.";
+  if (code === "too_large") return "Allegato troppo grande per scaricarlo da qui: usa la webmail di Aruba.";
+  return mailErrorOr(["message_gone", "folder_missing", "forbidden"].includes(code) ? code : "mailbox_unavailable");
+};
+
+type Draft = { to: string; subject: string; text: string; reply?: { folder: MailFolder; uid: number } };
+
+const secondary =
+  "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm border bg-white border-stone-300 hover:border-sage-400 disabled:opacity-60";
+
+export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n: number) => void }) {
+  const [folder, setFolder] = useState<MailFolder>("inbox");
+  const [typed, setTyped] = useState("");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState<MailPage | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [openUid, setOpenUid] = useState<number | null>(null);
+  const [message, setMessage] = useState<MailMessage | null>(null);
+  const [working, setWorking] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const latest = useRef(0); // scarta le risposte arrivate in ritardo
+  const opening = useRef(0);
+
+  const load = useCallback(
+    async (offset = 0) => {
+      const turn = ++latest.current;
+      setLoading(true);
+      setError("");
+      try {
+        const next = await api.mailList(folder, offset, query);
+        if (turn !== latest.current) return;
+        onUnread(next.unseen);
+        setPage((old) => {
+          if (!offset || !old) return next;
+          const known = new Set(old.messages.map((m) => m.uid));
+          return { ...next, messages: [...old.messages, ...next.messages.filter((m) => !known.has(m.uid))] };
+        });
+      } catch (e) {
+        if (turn === latest.current) setError(readError(e));
+      } finally {
+        if (turn === latest.current) setLoading(false);
+      }
+    },
+    [api, folder, query, onUnread],
+  );
+
+  useEffect(() => {
+    setPage(null);
+    void load();
+  }, [load]);
+
+  const close = () => {
+    opening.current++;
+    setOpenUid(null);
+    setMessage(null);
+  };
+  const changeFolder = (f: MailFolder) => {
+    close();
+    setNotice("");
+    setFolder(f);
+  };
+  const patch = (uid: number, change: Partial<MailSummary>) =>
+    setPage((p) => p && { ...p, messages: p.messages.map((m) => (m.uid === uid ? { ...m, ...change } : m)) });
+
+  const open = async (m: MailSummary) => {
+    const turn = ++opening.current;
+    setOpenUid(m.uid);
+    setMessage(null);
+    setNotice("");
+    setError("");
+    try {
+      const read = await api.mailRead(folder, m.uid);
+      if (turn !== opening.current) return;
+      setMessage(read);
+      patch(m.uid, { seen: true });
+      if (!m.seen && folder === "inbox") api.mailUnread().then(onUnread, () => undefined);
+    } catch (e) {
+      if (turn !== opening.current) return;
+      setOpenUid(null);
+      setError(readError(e));
+    }
+  };
+
+  // Sposta o segna da leggere: poi si torna all'elenco aggiornato.
+  const act = async (run: () => Promise<void>, text: string) => {
+    setWorking(true);
+    setError("");
+    try {
+      await run();
+      close();
+      setNotice(text);
+      await load();
+    } catch (e) {
+      setError(readError(e));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const saveFile = async (uid: number, file: MailMessage["files"][number]) => {
+    setWorking(true);
+    setError("");
+    try {
+      const url = URL.createObjectURL(await api.mailAttachment(folder, uid, file.part));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      setError(readError(e));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const write = (d: Draft) => {
+    setNotice("");
+    setError("");
+    setDraft(d);
+    window.scrollTo(0, 0);
+  };
+  const reply = (m: MailMessage) => {
+    const to = folder === "sent" ? m.to : m.replyTo.length ? m.replyTo : m.from ? [m.from] : [];
+    write({
+      to: to.map((a) => a.address).join(", "),
+      subject: /^\s*re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`.trim(),
+      text: `\n\n${SIGNATURE}`,
+      reply: { folder, uid: m.uid },
+    });
+  };
+
+  return (
+    <main className="max-w-6xl mx-auto px-4 py-6 space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex gap-1 overflow-x-auto" role="group" aria-label="Cartelle">
+          {FOLDERS.map((f) => (
+            <button
+              key={f.id}
+              onClick={() => changeFolder(f.id)}
+              aria-pressed={folder === f.id}
+              className={"px-3 py-1.5 rounded-full text-sm whitespace-nowrap " + (folder === f.id ? "bg-sage-700 text-white" : "hover:bg-stone-200")}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        <button onClick={() => void load()} disabled={loading} className="p-2 text-stone-600 hover:text-stone-900" aria-label="Aggiorna" title="Aggiorna">
+          <RefreshCw className={"w-4 h-4 " + (loading ? "animate-spin" : "")} />
+        </button>
+        <button
+          onClick={() => write({ to: "", subject: "", text: `\n\n${SIGNATURE}` })}
+          className="sm:ml-auto inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm bg-sage-700 text-white hover:bg-sage-800"
+        >
+          <PenLine className="w-4 h-4" /> Nuova email
+        </button>
+      </div>
+
+      {error && (
+        <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-sm text-sage-800 bg-sage-50 border border-sage-200 rounded-lg px-4 py-3">
+          {notice}
+        </p>
+      )}
+
+      {draft && (
+        <Compose
+          key={draft.reply ? `${draft.reply.folder}-${draft.reply.uid}` : "new"}
+          api={api}
+          draft={draft}
+          onClose={() => setDraft(null)}
+          onSent={(text) => {
+            if (draft.reply?.folder === folder) patch(draft.reply.uid, { answered: true });
+            setDraft(null);
+            setNotice(text);
+            if (folder === "sent") void load();
+          }}
+        />
+      )}
+
+      <div className="grid md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4 items-start">
+        <section aria-label="Messaggi" className={"space-y-3 " + (openUid !== null ? "hidden md:block" : "")}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              close();
+              setQuery(typed.trim());
+            }}
+            className="relative"
+          >
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
+            <input
+              type="search"
+              autoComplete="off"
+              maxLength={100}
+              value={typed}
+              onChange={(e) => {
+                setTyped(e.target.value);
+                if (!e.target.value) setQuery("");
+              }}
+              aria-label="Cerca per persona o oggetto, poi premi Invio"
+              placeholder="Cerca persona o oggetto, poi Invio"
+              className="w-full rounded-lg border border-stone-300 pl-9 pr-3 py-2 bg-white text-sm"
+            />
+          </form>
+          {!page ? (
+            loading && (
+              <div className="flex justify-center py-16">
+                <Loader2 className="w-6 h-6 animate-spin text-sage-600" />
+              </div>
+            )
+          ) : page.messages.length === 0 ? (
+            <p className="text-sm text-stone-500">{query ? "Nessun messaggio trovato." : "Nessun messaggio in questa cartella."}</p>
+          ) : (
+            <ul className="bg-white rounded-xl border border-stone-200 divide-y divide-stone-100 overflow-hidden">
+              {page.messages.map((m) => (
+                <li key={m.uid}>
+                  <button
+                    onClick={() => void open(m)}
+                    aria-current={openUid === m.uid || undefined}
+                    className={"w-full text-left px-4 py-3 hover:bg-stone-50 " + (openUid === m.uid ? "bg-sage-50" : "")}
+                  >
+                    <span className="flex items-baseline justify-between gap-2">
+                      <span className={"truncate " + (m.seen ? "" : "font-semibold")}>
+                        {!m.seen && <span className="inline-block w-2 h-2 mr-2 rounded-full bg-clay-500 align-middle" />}
+                        {folder === "sent" ? `A ${m.to.map(who).join(", ")}` : who(m.from)}
+                      </span>
+                      <span className="text-xs text-stone-500 whitespace-nowrap">{dateFmt.format(new Date(m.date))}</span>
+                    </span>
+                    <span className={"flex items-center gap-1.5 text-sm " + (m.seen ? "text-stone-600" : "font-medium")}>
+                      {m.answered && <Reply className="w-3.5 h-3.5 shrink-0 text-sage-700" aria-label="Hai risposto" />}
+                      <span className="truncate">{m.subject || "(senza oggetto)"}</span>
+                      {m.files > 0 && <Paperclip className="w-3.5 h-3.5 shrink-0 text-stone-500" aria-label="Con allegati" />}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {page && page.messages.length < page.total && (
+            <button onClick={() => void load(page.messages.length)} disabled={loading} className={secondary}>
+              {loading && <Loader2 className="w-4 h-4 animate-spin" />} Mostra altri
+            </button>
+          )}
+        </section>
+
+        <section aria-label="Messaggio aperto" className={openUid === null ? "hidden md:block" : ""}>
+          {openUid === null ? (
+            <p className="text-sm text-stone-500 bg-white rounded-xl border border-dashed border-stone-300 px-4 py-16 text-center">
+              Scegli un messaggio per leggerlo.
+            </p>
+          ) : (
+            <article className="bg-white rounded-xl border border-stone-200 p-4 sm:p-6">
+              <button onClick={close} className="md:hidden flex items-center gap-1 text-sm text-stone-500 mb-4">
+                <ArrowLeft className="w-4 h-4" /> Elenco
+              </button>
+              {!message ? (
+                <div className="flex justify-center py-16">
+                  <Loader2 className="w-6 h-6 animate-spin text-sage-600" />
+                </div>
+              ) : (
+                <>
+                  <h2 className="text-lg font-medium break-words">{message.subject || "(senza oggetto)"}</h2>
+                  <p className="text-sm text-stone-600 break-words mt-1">
+                    Da {message.from ? full(message.from) : "mittente sconosciuto"}
+                    <br />A {message.to.map(full).join(", ") || "—"}
+                    {message.cc.length > 0 && (
+                      <>
+                        <br />
+                        Cc {message.cc.map(full).join(", ")}
+                      </>
+                    )}
+                  </p>
+                  <p className="text-xs text-stone-500 mt-1 first-letter:uppercase">{fullFmt.format(new Date(message.date))}</p>
+                  <div className="flex flex-wrap gap-2 my-4">
+                    <button className={secondary} onClick={() => reply(message)}>
+                      <Reply className="w-4 h-4" /> {folder === "sent" ? "Scrivi ancora" : "Rispondi"}
+                    </button>
+                    {folder !== "sent" && (
+                      <button
+                        className={secondary}
+                        disabled={working}
+                        onClick={() => void act(() => api.mailSeen(folder, message.uid, false), "Messaggio segnato come da leggere.")}
+                      >
+                        Segna da leggere
+                      </button>
+                    )}
+                    {(folder === "trash" || folder === "junk") && (
+                      <button
+                        className={secondary}
+                        disabled={working}
+                        onClick={() => void act(() => api.mailMove(folder, message.uid, "inbox"), "Messaggio spostato in arrivo.")}
+                      >
+                        Sposta in arrivo
+                      </button>
+                    )}
+                    {folder !== "trash" && (
+                      <button
+                        className={secondary}
+                        disabled={working}
+                        onClick={() => void act(() => api.mailMove(folder, message.uid, "trash"), "Messaggio spostato nel cestino.")}
+                      >
+                        <Trash2 className="w-4 h-4" /> Nel cestino
+                      </button>
+                    )}
+                  </div>
+                  {message.files.length > 0 && (
+                    <ul className="flex flex-wrap gap-2 mb-4">
+                      {message.files.map((f) => (
+                        <li key={f.part} className="max-w-full">
+                          <button
+                            className={secondary + " max-w-full"}
+                            disabled={working}
+                            title="Scarica. Apri gli allegati solo se conosci chi scrive."
+                            onClick={() => void saveFile(message.uid, f)}
+                          >
+                            <Paperclip className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{f.name}</span>
+                            <span className="text-xs text-stone-500 whitespace-nowrap">{sizeText(f.size)}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <Body key={message.uid} message={message} />
+                </>
+              )}
+            </article>
+          )}
+        </section>
+      </div>
+    </main>
+  );
+}
+
+function Body({ message }: { message: MailMessage }) {
+  const [images, setImages] = useState(false);
+  const [height, setHeight] = useState(300);
+  if (message.html === null) {
+    return <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{message.text?.trim() || "(messaggio vuoto)"}</p>;
+  }
+  return (
+    <>
+      {!images && hasRemoteImages(message.html) && (
+        <p className="text-xs text-stone-600 bg-stone-100 rounded-lg px-3 py-2 mb-3">
+          Immagini esterne nascoste: caricandole chi scrive può sapere che hai aperto l'email.{" "}
+          <button onClick={() => setImages(true)} className="underline underline-offset-2">
+            Mostra le immagini
+          </button>
+        </p>
+      )}
+      {/* Senza allow-scripts: nell'email non gira alcun codice. allow-same-origin
+          serve solo a misurarne l'altezza. */}
+      <iframe
+        title="Testo dell'email"
+        sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+        srcDoc={safeMailHtml(message.html, images)}
+        onLoad={(e) => setHeight(Math.min(20_000, (e.currentTarget.contentDocument?.documentElement.scrollHeight ?? 300) + 16))}
+        style={{ height }}
+        className="w-full border-0"
+      />
+    </>
+  );
+}
+
+const readBase64 = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+
+function Compose({
+  api,
+  draft,
+  onClose,
+  onSent,
+}: {
+  api: RequestsApi;
+  draft: Draft;
+  onClose: () => void;
+  onSent: (notice: string) => void;
+}) {
+  const [to, setTo] = useState(draft.to);
+  const [subject, setSubject] = useState(draft.subject);
+  const [text, setText] = useState(draft.text);
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [askClose, setAskClose] = useState(false);
+  const changed = to !== draft.to || subject !== draft.subject || text !== draft.text || files.length > 0;
+
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    const addresses = [...new Set(to.split(/[,;\s]+/).filter(Boolean))];
+    if (!addresses.length || addresses.some((a) => !ADDRESS.test(a))) return setError("Controlla l'indirizzo del destinatario.");
+    if (addresses.length > 10) return setError("Al massimo 10 destinatari.");
+    if (!subject.trim()) return setError("Scrivi l'oggetto: compare anche in cima all'email.");
+    if (text.trim() === "" || text.trim() === SIGNATURE) return setError("Scrivi il testo del messaggio.");
+    if (files.length > 10) return setError("Al massimo 10 allegati.");
+    if (files.reduce((n, f) => n + f.size, 0) > MAX_FILES) return setError(mailErrorOr("too_large"));
+    if (files.some((f) => f.size === 0)) return setError("Uno degli allegati è vuoto: toglilo.");
+    setBusy(true);
+    setError("");
+    try {
+      const attached = await Promise.all(files.map(async (f) => ({ name: f.name, type: f.type, data: await readBase64(f) })));
+      const { saved } = await api.mailSend({ to: addresses, subject: subject.trim(), text, files: attached, reply: draft.reply });
+      onSent(`Email inviata a ${addresses.join(", ")}. ${saved ? "La trovi tra le inviate." : "La copia tra le inviate però non è stata salvata."}`);
+    } catch (err) {
+      setError(mailErrorOr((err as Error).message));
+      setBusy(false);
+    }
+  };
+
+  const field = "w-full rounded-lg border border-stone-300 bg-white px-3 py-2 focus:outline-none focus:border-sage-500 focus:ring-2 focus:ring-sage-200";
+  return (
+    <form onSubmit={send} noValidate className="rounded-xl border border-sage-300 bg-sage-50 p-4 text-sm space-y-3">
+      <p className="font-medium">
+        {draft.reply ? "Rispondi" : "Nuova email"}
+        <span className="block text-xs font-normal text-stone-600">Da info@jerardaceglia.it, con la grafica dello studio.</span>
+      </p>
+      <label className="block">
+        <span className="block text-xs text-stone-600 mb-1">A (più indirizzi separati da virgola: ognuno vede gli altri)</span>
+        <input type="text" inputMode="email" autoComplete="off" value={to} disabled={busy} onChange={(e) => setTo(e.target.value)} className={field} />
+      </label>
+      <label className="block">
+        <span className="block text-xs text-stone-600 mb-1">Oggetto (è anche il titolo nel riquadro verde)</span>
+        <input type="text" maxLength={150} value={subject} disabled={busy} onChange={(e) => setSubject(e.target.value)} className={field} />
+      </label>
+      <label className="block">
+        <span className="block text-xs text-stone-600 mb-1">Testo</span>
+        <textarea rows={10} maxLength={MAX_TEXT} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} className={field} />
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className={secondary + " cursor-pointer focus-within:ring-2 focus-within:ring-sage-300"}>
+          <Paperclip className="w-4 h-4" /> Allega
+          <input
+            type="file"
+            multiple
+            disabled={busy}
+            className="sr-only"
+            onChange={(e) => {
+              const added = Array.from(e.target.files ?? []);
+              setFiles((old) => [...old, ...added]);
+              e.target.value = "";
+            }}
+          />
+        </label>
+        {files.map((f, i) => (
+          <span key={`${f.name}-${i}`} className="inline-flex items-center gap-1 max-w-full rounded-full bg-white border border-stone-200 px-3 py-1">
+            <span className="truncate">{f.name}</span>
+            <span className="text-xs text-stone-500 whitespace-nowrap">{sizeText(f.size)}</span>
+            <button type="button" disabled={busy} aria-label={`Togli ${f.name}`} onClick={() => setFiles((old) => old.filter((_, n) => n !== i))}>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </span>
+        ))}
+      </div>
+      {error && (
+        <p role="alert" className="text-red-700">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="submit" disabled={busy} className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-sage-700 text-white hover:bg-sage-800 disabled:opacity-60">
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Invia
+        </button>
+        {askClose ? (
+          <>
+            <span>Il testo scritto va perso. Chiudere?</span>
+            <button type="button" className={secondary} onClick={onClose}>
+              Sì, chiudi
+            </button>
+            <button type="button" className={secondary} onClick={() => setAskClose(false)}>
+              No
+            </button>
+          </>
+        ) : (
+          <button type="button" disabled={busy} className={secondary} onClick={() => (changed ? setAskClose(true) : onClose())}>
+            Annulla
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}

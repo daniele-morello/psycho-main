@@ -2,14 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarPlus, ChevronLeft, ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import { isTentative, type CalendarData, type RequestsApi } from "@/admin/api";
 import { addDays, DAY, dayStart, hhmm, mondayOf, monthFmt, rome, sameDay, TZ, WEEKDAYS, ymdText, type YMD } from "@/admin/dates";
+import { patientColors, patientStyle } from "@/admin/patientColors";
 import WeekGrid from "@/admin/WeekGrid";
 
-// Schermata iniziale: tutti gli appuntamenti per giorno, settimana, mese o anno.
+// Schermata iniziale: tutti gli appuntamenti per giorno, settimana, 15 giorni, mese o anno.
 
-type View = "day" | "week" | "month" | "year";
+const FORTNIGHT = 15; // giorni, a partire da quello scelto (all'apertura: oggi)
+
+type View = "day" | "week" | "fortnight" | "month" | "year";
 const VIEWS: { value: View; label: string }[] = [
   { value: "day", label: "Giorno" },
   { value: "week", label: "Settimana" },
+  { value: "fortnight", label: "15 giorni" },
   { value: "month", label: "Mese" },
   { value: "year", label: "Anno" },
 ];
@@ -72,6 +76,7 @@ export default function CalendarView({
   const days = useMemo<YMD[]>(() => {
     if (view === "day") return [day];
     if (view === "week") return Array.from({ length: 7 }, (_, i) => addDays(mondayOf(day), i));
+    if (view === "fortnight") return Array.from({ length: FORTNIGHT }, (_, i) => addDays(day, i));
     if (view === "month") return monthDays({ ...day, d: 1 });
     return [{ y: day.y, m: 1, d: 1 }, { y: day.y, m: 12, d: 31 }];
   }, [view, day]);
@@ -109,7 +114,7 @@ export default function CalendarView({
   useEffect(() => {
     const column = gridRef.current?.querySelector<HTMLElement>("[data-today]");
     const scroller = column?.parentElement?.parentElement;
-    if (column && scroller) scroller.scrollLeft = Math.max(0, column.offsetLeft - 56);
+    if (column && scroller) scroller.scrollLeft += column.getBoundingClientRect().left - scroller.getBoundingClientRect().left - 56;
   }, [key, current === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const step = useCallback(
@@ -117,6 +122,7 @@ export default function CalendarView({
       setDay((d) =>
         view === "day" ? addDays(d, n)
         : view === "week" ? addDays(d, 7 * n)
+        : view === "fortnight" ? addDays(d, FORTNIGHT * n)
         : view === "month" ? monthStart(d.y, d.m + n)
         : { y: d.y + n, m: 1, d: 1 },
       ),
@@ -139,10 +145,10 @@ export default function CalendarView({
   };
   const title =
     view === "day" ? dayTitle.format(noon(day))
-    : view === "week" ? `${shortDay.format(noon(days[0]))} – ${shortDay.format(noon(days[6]))}`
+    : view === "week" || view === "fortnight" ? `${shortDay.format(noon(days[0]))} – ${shortDay.format(noon(days[days.length - 1]))}`
     : view === "month" ? monthFmt.format(noon({ ...day, d: 1 }))
     : String(day.y);
-  const names = { day: ["Giorno precedente", "Giorno successivo"], week: ["Settimana precedente", "Settimana successiva"], month: ["Mese precedente", "Mese successivo"], year: ["Anno precedente", "Anno successivo"] }[view];
+  const names = { day: ["Giorno precedente", "Giorno successivo"], week: ["Settimana precedente", "Settimana successiva"], fortnight: ["15 giorni precedenti", "15 giorni successivi"], month: ["Mese precedente", "Mese successivo"], year: ["Anno precedente", "Anno successivo"] }[view];
   const iconButton = "p-2 rounded-full text-stone-600 hover:bg-stone-200";
 
   return (
@@ -173,7 +179,7 @@ export default function CalendarView({
               onClick={() => changeView(v.value)}
               aria-pressed={view === v.value}
               className={
-                "flex-1 px-3 py-1.5 rounded-full text-sm " +
+                "flex-auto px-1.5 sm:px-3 py-1.5 rounded-full text-[13px] sm:text-sm whitespace-nowrap " +
                 (view === v.value ? "bg-sage-700 text-white" : "text-stone-700 hover:bg-stone-100")
               }
             >
@@ -202,7 +208,7 @@ export default function CalendarView({
               <Loader2 className="w-6 h-6 animate-spin text-sage-600" />
             </div>
           )
-        ) : view === "day" || view === "week" ? (
+        ) : view === "day" || view === "week" || view === "fortnight" ? (
           <WeekGrid
             days={days}
             data={current}
@@ -231,7 +237,7 @@ export default function CalendarView({
           </div>
         )}
       </div>
-      {(view === "day" || view === "week") && (
+      {(view === "day" || view === "week" || view === "fortnight") && (
         <p className="text-xs text-stone-500">
           Clicca un appuntamento per aprirlo, oppure un orario per crearne uno nuovo.
         </p>
@@ -266,6 +272,7 @@ function MonthGrid({
   onOpen: (id: string) => void;
   onDay: (d: YMD) => void;
 }) {
+  const colorOf = patientColors([...byDay.values()].flatMap((list) => list.map((b) => b.name)));
   return (
     <div className="grid grid-cols-7">
       {WEEKDAYS.map((w) => (
@@ -306,10 +313,8 @@ function MonthGrid({
                     onOpen(b.id);
                   }}
                   title={b.name}
-                  className={
-                    "block w-full truncate rounded px-1 py-0.5 text-left text-[11px] text-clay-900 " +
-                    (isTentative(b.status) ? "bg-clay-100 border border-dashed border-clay-400" : "bg-clay-200")
-                  }
+                  className="block w-full truncate rounded px-1 py-0.5 text-left text-[11px] hover:brightness-95"
+                  style={patientStyle(colorOf(b.name), isTentative(b.status))}
                 >
                   {hhmm(rome(Date.parse(b.start)).minutes)} {b.name}
                 </button>

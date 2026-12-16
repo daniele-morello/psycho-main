@@ -45,7 +45,7 @@ function labelsOf(b: Booking, now: number): { tone: Tone; text: string }[] {
   }
   const done = isDone(b, now);
   return [
-    done ? { tone: "gray", text: "Svolta" } : { tone: "blue", text: "Confermata" },
+    done ? { tone: "gray", text: "Svolta" } : { tone: "ok", text: "Confermata" },
     b.status === "paid"
       ? { tone: "green", text: b.paid_at ? `Pagata il ${dayFmt.format(new Date(b.paid_at))}` : "Pagata" }
       : b.payment_waived
@@ -307,7 +307,7 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
                         <PatientDot name={`${p.name} ${p.surname}`} />
                         {p.name} {p.surname}
                       </span>
-                      <Pill tone={p.next ? "green" : "gray"}>
+                      <Pill tone="plain">
                         {p.next ? `Prossima: ${nextFmt.format(new Date(p.next))}` : "Nessuna seduta fissata"}
                       </Pill>
                       {p.toPay > 0 && (
@@ -321,7 +321,7 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
                       <Stat label="Svolte" value={p.done} />
                       <Stat label="Pagate" value={p.paid} color="bg-green-100 text-green-900" />
                       <Stat label="Da pagare" value={p.toPay} color={p.overdue > 0 ? "bg-orange-200 text-orange-900" : "bg-amber-100 text-amber-900"} />
-                      <Stat label="In programma" value={p.planned} color="bg-blue-100 text-blue-900" />
+                      <Stat label="In programma" value={p.planned} />
                     </span>
                   )}
                 </button>

@@ -16,6 +16,7 @@ export type Patient = {
   toPay: number; // svolte o in programma
   overdue: number; // solo quelle già svolte
   planned: number;
+  next: string | null; // inizio della prossima seduta
 };
 
 const isHeld = (b: Booking) => b.status === "confirmed" || b.status === "paid";
@@ -49,6 +50,7 @@ export function buildPatients(rows: Booking[], now: number, keep?: string | null
         toPay: sessions.filter(isUnpaid).length,
         overdue: sessions.filter((b) => isToPay(b, now)).length,
         planned: sessions.filter((b) => isPlanned(b, now)).length,
+        next: sessions.filter((b) => isPlanned(b, now)).pop()?.starts_at ?? null,
       };
     })
     // Chi ha solo richieste rifiutate, scadute o da confermare non è un paziente.

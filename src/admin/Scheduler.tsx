@@ -109,8 +109,11 @@ export default function Scheduler({
   const creating = !booking && !moving;
   const initial = useMemo(() => {
     if (moving || suggestFrom) {
-      const r = rome(moving ? Date.parse(moving.starts_at) : Date.parse(suggestFrom!) + 7 * DAY);
-      return { day: { y: r.y, m: r.m, d: r.d }, time: hhmm(r.minutes) };
+      const r = rome(Date.parse(moving ? moving.starts_at : suggestFrom!));
+      let day: YMD = { y: r.y, m: r.m, d: r.d };
+      // Stesso giorno e ora, la prima settimana non ancora passata.
+      if (!moving) do day = addDays(day, 7); while (dayStart(day) <= Date.now());
+      return { day, time: hhmm(r.minutes) };
     }
     const r = rome(startAt ?? Date.now() + DAY);
     return { day: { y: r.y, m: r.m, d: r.d }, time: startAt ? hhmm(r.minutes) : "09:00" };

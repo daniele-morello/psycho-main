@@ -165,6 +165,9 @@ export const isOverdue = (b: Booking, now = Date.now()) => {
 };
 
 // Occupa l'orario ma non è ancora confermata.
+// Aspetta una decisione: compare in «Da fare», in cima alla scheda Pazienti.
+export const isTodo = (b: Booking, now: number) =>
+  b.status === "pending" || b.status === "awaiting_payment" || isProposedDue(b, now);
 export const isTentative = (s: BookingStatus) => s === "proposed" || s === "pending" || s === "awaiting_payment";
 
 const isHeld = (b: Booking) => b.status === "confirmed" || b.status === "paid";

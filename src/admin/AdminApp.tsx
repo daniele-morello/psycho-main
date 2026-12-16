@@ -3,7 +3,6 @@ import type { FormEvent, ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   Banknote,
-  CalendarCheck,
   CalendarDays,
   CalendarOff,
   CalendarSearch,
@@ -25,7 +24,7 @@ import Blocks from "@/admin/Blocks";
 import Availability from "@/admin/Availability";
 import Payment from "@/admin/Payment";
 import Admins from "@/admin/Admins";
-import Bookings, { type BookingFocus } from "@/admin/Bookings";
+import type { BookingFocus } from "@/admin/Bookings";
 import CalendarView from "@/admin/CalendarView";
 import Mail from "@/admin/Mail";
 import Patients from "@/admin/Patients";
@@ -419,7 +418,7 @@ export function Shell({
   api: RequestsApi;
   demo?: boolean;
 }) {
-  type Tab = "calendar" | "bookings" | "patients" | "requests" | "mail" | "settings";
+  type Tab = "calendar" | "patients" | "requests" | "mail" | "settings";
   type Section = "hours" | "blocks" | "availability" | "payment" | "admins";
   const [tab, setTab] = useState<Tab>("calendar");
   const [section, setSection] = useState<Section>("hours");
@@ -447,7 +446,7 @@ export function Shell({
       const names = [...list].sort((a, b) => a.created_at.localeCompare(b.created_at)).map((b) => `${b.name} ${b.surname}`);
       setColorOf(() => patientColors(names));
     } catch {
-      /* il tab Prenotazioni mostra l'errore */
+      /* la scheda Pazienti mostra l'errore */
     }
   }, [api]);
 
@@ -479,8 +478,13 @@ export function Shell({
 
   const tabs: { id: Tab; label: string; icon: LucideIcon; badge?: number; hint?: string }[] = [
     { id: "calendar", label: "Calendario", icon: CalendarDays },
-    { id: "bookings", label: "Prenotazioni", icon: CalendarCheck, badge: todo.pending + todo.proposedDue + todo.linkMissing, hint: "da gestire" },
-    { id: "patients", label: "Pazienti", icon: UsersRound, badge: todo.toPay, hint: "sedute svolte da pagare" },
+    {
+      id: "patients",
+      label: "Pazienti",
+      icon: UsersRound,
+      badge: todo.pending + todo.proposedDue + todo.linkMissing + todo.toPay,
+      hint: "cose da fare, comprese le sedute svolte da pagare",
+    },
     { id: "requests", label: "Richieste", icon: MessageSquareText, badge: newRequests, hint: "nuove" },
     { id: "mail", label: "Posta", icon: MailIcon, badge: unread, hint: "da leggere" },
     { id: "settings", label: "Impostazioni", icon: SettingsIcon },
@@ -504,6 +508,7 @@ export function Shell({
     todo.awaiting - todo.linkMissing > 0
       ? `${todo.awaiting - todo.linkMissing} ${todo.awaiting - todo.linkMissing === 1 ? "bonifico atteso da verificare" : "bonifici attesi da verificare"}`
       : "",
+    todo.toPay > 0 ? `${todo.toPay} ${todo.toPay === 1 ? "seduta svolta da pagare" : "sedute svolte da pagare"}` : "",
   ].filter(Boolean);
 
   return (
@@ -515,7 +520,7 @@ export function Shell({
             Area riservata
             {demo && <span className="ml-2 text-xs bg-clay-400 text-white rounded px-2 py-0.5">DEMO – dati inventati</span>}
           </p>
-          <nav className="flex md:flex-wrap items-center gap-1 order-3 w-full overflow-x-auto" aria-label="Sezioni">
+          <nav className="relative flex md:flex-wrap items-center gap-1 order-3 w-full overflow-x-auto" aria-label="Sezioni">
             {tabs.map((t) => (
               <button key={t.id} onClick={() => go(t.id)} aria-pressed={tab === t.id} className={tabClass(tab === t.id)}>
                 <t.icon className="w-4 h-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
@@ -537,12 +542,12 @@ export function Shell({
           </button>
         </div>
       </header>
-      {todoText.length > 0 && tab !== "bookings" && (
+      {todoText.length > 0 && tab !== "patients" && (
         <div className="bg-clay-100 border-b border-clay-200 text-sm">
           <div className="max-w-6xl mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2">
             <span>Da fare: {todoText.join(" · ")}.</span>
-            <button onClick={() => go("bookings")} className="underline underline-offset-2">
-              Vai alle prenotazioni
+            <button onClick={() => go("patients")} className="underline underline-offset-2">
+              Vai ai pazienti
             </button>
           </div>
         </div>
@@ -550,13 +555,11 @@ export function Shell({
       {tab === "calendar" ? (
         <CalendarView
           api={api}
-          onOpen={(id) => go("bookings", { open: id })}
-          onNew={(at) => go("bookings", { create: true, at })}
+          onOpen={(id) => go("patients", { open: id })}
+          onNew={(at) => go("patients", { create: true, at })}
         />
-      ) : tab === "bookings" ? (
-        <Bookings api={api} focus={focus} onChange={() => void refreshTodo()} />
       ) : tab === "patients" ? (
-        <Patients api={api} onChange={() => void refreshTodo()} />
+        <Patients api={api} focus={focus} onChange={() => void refreshTodo()} />
       ) : tab === "requests" ? (
         <Requests api={api} newCount={newRequests} onChange={() => void refreshRequests()} />
       ) : tab === "mail" ? (

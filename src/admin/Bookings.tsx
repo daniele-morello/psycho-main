@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { AlertTriangle, Banknote, CalendarCheck, CalendarPlus, Clock, Loader2, Mail, Phone, RefreshCw, Repeat } from "lucide-react";
+import { AlertTriangle, BellRing, CalendarPlus, Clock, Loader2, Mail, Phone, RefreshCw, Repeat } from "lucide-react";
 import {
   isProposedDue,
   type Booking,
@@ -80,19 +80,32 @@ function messageFor(kind: MailKind, b: Booking, payment: PaymentSettings | null)
 export type BookingFocus = { open: string } | { create: true; at?: number };
 type Planner = { kind: "schedule" | "move"; id: string };
 
+// Comandi sugli appuntamenti, dentro la scheda Pazienti. Tre usi:
+// - senza single e next: nuovo appuntamento e «Da fare» (ciò che aspetta una decisione)
+// - single: i comandi di una seduta, nella scheda del paziente
+// - next: il calendario per fissare la seduta successiva a quella indicata
 export default function Bookings({
   api,
   onChange,
+  heading,
   focus,
   single,
+  next,
+  reload = 0,
   onPlanner,
+  onReady,
 }: {
   api: RequestsApi;
   onChange: () => void;
+  heading?: ReactNode;
   focus?: BookingFocus; // arrivo dal calendario
-  single?: string; // solo i comandi di questa seduta (scheda Pazienti)
+  single?: string;
+  next?: string;
+  reload?: number; // cambia quando gli appuntamenti sono stati modificati altrove
   onPlanner?: (open: boolean) => void; // il calendario ha bisogno di spazio
+  onReady?: () => void;
 }) {
+  const main = !single && !next;
   const [rows, setRows] = useState<Booking[] | null>(null);
   const [payment, setPayment] = useState<PaymentSettings | null>(null);
   const [error, setError] = useState("");
@@ -100,14 +113,13 @@ export default function Bookings({
   const [mail, setMail] = useState<OpenMail | null>(null); // email pronta da inviare
   const [cardNote, setCardNote] = useState<{ id: string; text: string } | null>(null);
   const [askSent, setAskSent] = useState<string | null>(null);
-  const [showArchive, setShowArchive] = useState(false);
-  const [showLater, setShowLater] = useState(false);
-  const [planner, setPlanner] = useState<Planner | null>(null);
+  const [planner, setPlanner] = useState<Planner | null>(next ? { kind: "schedule", id: next } : null);
   const [notice, setNotice] = useState("");
   const [confirmSkip, setConfirmSkip] = useState<{ id: string; series: boolean } | null>(null);
   const [askTransfer, setAskTransfer] = useState<{ id: string; draft: TransferDraft; tried: boolean } | null>(null);
   const [creating, setCreating] = useState(!!focus && "create" in focus);
   const focused = useRef(false);
+  const noticeRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -124,24 +136,27 @@ export default function Bookings({
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, reload]);
 
-  // Appuntamento cliccato nel calendario: lo si mostra, aprendo se serve la
-  // sezione in cui si trova.
+  const ready = rows !== null;
+  useEffect(() => {
+    if (ready) onReady?.();
+  }, [ready, onReady]);
+
+  // Appuntamento cliccato nel calendario e ancora da gestire.
   const openId = focus && "open" in focus ? focus.open : null;
   useEffect(() => {
     if (!openId || !rows || focused.current) return;
-    const card = document.getElementById(`booking-${openId}`);
-    if (card) {
-      focused.current = true;
-      card.scrollIntoView({ block: "center" });
-    } else {
-      setShowLater(true);
-      setShowArchive(true);
-    }
-  }, [openId, rows, showLater, showArchive]);
+    focused.current = true;
+    document.getElementById(`booking-${openId}`)?.scrollIntoView({ block: "center" });
+  }, [openId, rows]);
 
-  useEffect(() => onPlanner?.(!!planner), [planner, onPlanner]);
+  useEffect(() => onPlanner?.(!!planner || creating), [planner, creating, onPlanner]);
+
+  // L'esito può essere più in alto del pulsante appena premuto.
+  useEffect(() => {
+    if (notice) noticeRef.current?.scrollIntoView({ block: "nearest" });
+  }, [notice]);
 
   // L'email appena preparata deve essere visibile, anche sul telefono.
   useEffect(() => {
@@ -182,9 +197,7 @@ export default function Bookings({
   const later = rows.filter((b) => b.status === "proposed" && !isProposedDue(b, now));
   const awaiting = rows.filter((b) => b.status === "awaiting_payment");
   const upcoming = rows.filter((b) => (b.status === "confirmed" || b.status === "paid") && Date.parse(b.ends_at) > now);
-  const archive = rows
-    .filter((b) => !pending.includes(b) && !later.includes(b) && !awaiting.includes(b) && !upcoming.includes(b))
-    .reverse();
+  const due = [...pending, ...awaiting];
 
   // Ultima seduta fissata del paziente: da lì si propone la successiva.
   const rootOf = (b: Booking) => b.first_booking_id ?? b.id;
@@ -401,14 +414,19 @@ export default function Bookings({
     await load();
     onChange();
   };
+  // Esito: accanto alla seduta se resta dov'è, altrimenti in cima con il nome.
+  const tell = (b: Booking, kind: MailKind, text: string) => {
+    const stays = single ? b.id === single && kind !== "cancel" : kind === "transfer" || kind === "moved";
+    if (stays) setCardNote({ id: b.id, text });
+    else setNotice(`${b.name} ${b.surname}: ${text}`);
+  };
   const mailSent = async (b: Booking, open: OpenMail, text: string, sent: boolean) => {
     const { kind } = open;
     setMail(null);
     if (kind === "transfer" && sent) await act("link_sent", b);
     else if (open.change) await refresh();
     if (kind === "transfer" && !sent) setAskSent(b.id);
-    if (kind === "decline" || kind === "cancel" || (single && b.id !== single)) setNotice(text);
-    else setCardNote({ id: b.id, text });
+    tell(b, kind, text);
   };
   const pendingChange = (b: Booking, open: OpenMail): PendingChange | undefined => {
     const { change } = open;
@@ -423,7 +441,7 @@ export default function Bookings({
           setMail(null);
           setError(ERRORS[code]);
           await refresh();
-          if (!single) window.scrollTo(0, 0); // l'errore è in cima
+          if (main) window.scrollTo(0, 0); // l'errore è in cima
         }
         if (code) return { error: ERRORS[code] ?? "L'operazione non è riuscita. Riprova." };
         // La scadenza del bonifico parte da adesso, non da quando si è aperta l'email.
@@ -439,8 +457,7 @@ export default function Bookings({
       onSkipped: async () => {
         setMail(null);
         await refresh();
-        if (open.kind === "decline" || open.kind === "cancel") setNotice(change.done);
-        else setCardNote({ id: b.id, text: change.done });
+        tell(b, open.kind, change.done);
       },
     };
   };
@@ -466,14 +483,16 @@ export default function Bookings({
     setPlanner(null);
     setMail({ id: b.id, kind });
   };
-  // Rifiutati e annullati finiscono in archivio: la loro email sta in cima.
-  const detached = mail && rows.find((x) => x.id === mail.id && (x.status === "declined" || x.status === "cancelled"));
+  // Email di un appuntamento che qui non si vede (più): sta in cima.
+  const shown = (x: Booking) =>
+    (single ? x.id === single : main && due.includes(x)) && x.status !== "declined" && x.status !== "cancelled";
+  const detached = mail && rows.find((x) => x.id === mail.id && !shown(x));
 
   // Nuovo appuntamento: se c'è l'email, la conferma o le coordinate partono da sole.
   const afterCreate = async (message: string, created?: { id: string; mail: boolean }) => {
     setCreating(false);
     setNotice(message);
-    if (!single) window.scrollTo(0, 0); // l'esito è in cima
+    if (main) window.scrollTo(0, 0); // l'esito è in cima
     const { list, pay } = await load();
     onChange();
     const b = created && list.find((x) => x.id === created.id);
@@ -499,9 +518,19 @@ export default function Bookings({
       id={`booking-${b.id}`}
       className={"bg-white rounded-xl border p-4 " + (b.id === openId ? "border-sage-500 ring-2 ring-sage-100 animate-spot" : "border-stone-200")}
     >
-      <p className="font-medium">
-        <PatientDot name={`${b.name} ${b.surname}`} />
-        {b.name} {b.surname}
+      <p className="font-medium flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span>
+          <PatientDot name={`${b.name} ${b.surname}`} />
+          {b.name} {b.surname}
+        </span>
+        <span
+          className={
+            "text-xs font-normal rounded-full px-2.5 py-0.5 " +
+            (b.status === "awaiting_payment" ? "bg-stone-200 text-stone-800" : "bg-clay-200 text-clay-900")
+          }
+        >
+          {b.status === "awaiting_payment" ? "In attesa di bonifico" : "Da confermare"}
+        </span>
       </p>
       <p className="text-sm text-stone-700 mb-2">
         <span className="inline-block first-letter:uppercase">{when(b.starts_at)}</span> · {modeLabel(b)}
@@ -574,32 +603,27 @@ export default function Bookings({
     </p>
   );
   const noticeBox = notice && (
-    <p role="status" className="text-sm text-sage-800 bg-sage-50 border border-sage-200 rounded-lg px-4 py-3">
+    <div ref={noticeRef} role="status" className="text-sm text-sage-800 bg-sage-50 border border-sage-200 rounded-lg px-4 py-3">
       {notice}
-    </p>
+    </div>
   );
 
-  if (single) {
-    const b = rows.find((x) => x.id === single);
-    // Email non partita della seduta appena fissata da qui: si può riprovare.
-    const next = mail && !detached && mail.id !== single && rows.find((x) => x.id === mail.id);
+  if (!main) {
+    const b = rows.find((x) => x.id === (single ?? next));
     return (
       <div className="space-y-3">
         {errorBox}
         {noticeBox}
         {mail && detached && mailBox(detached, mail)}
-        {mail && next && mailBox(next, mail)}
-        {b && <div>{cardBody(b)}</div>}
+        {b && (single ? <div>{cardBody(b)}</div> : plannerFor(b))}
       </div>
     );
   }
 
   return (
-    <main className={(creating || planner ? "max-w-6xl" : "max-w-3xl") + " mx-auto px-4 py-6 space-y-8"}>
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-stone-600">
-          Da confermare: <strong>{pending.length}</strong> · In attesa di bonifico: <strong>{awaiting.length}</strong>
-        </p>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">{heading}</div>
         <div className="flex items-center gap-2">
           <button
             className={primary + " inline-flex items-center gap-1"}
@@ -611,7 +635,12 @@ export default function Bookings({
           >
             <CalendarPlus className="w-4 h-4" /> Nuovo appuntamento
           </button>
-          <button onClick={() => void load()} className="p-2 text-stone-500 hover:text-stone-800" aria-label="Aggiorna" title="Aggiorna">
+          <button
+            onClick={() => void refresh()}
+            className="p-2 text-stone-500 hover:text-stone-800"
+            aria-label="Aggiorna"
+            title="Aggiorna"
+          >
             <RefreshCw className="w-4 h-4" />
           </button>
         </div>
@@ -633,72 +662,28 @@ export default function Bookings({
 
       {mail && detached && mailBox(detached, mail)}
 
-      <section className={panel + " border-clay-300 bg-clay-100/50"}>
-        <SectionTitle icon={<Clock className="w-5 h-5" />} color="bg-clay-600" title="Da confermare" count={pending.length} />
-        {pending.length === 0 ? (
-          <p className="text-sm text-stone-500">Nessuna prenotazione da confermare.</p>
-        ) : (
-          <ul className="space-y-3">
-            {pending.map(card)}
-          </ul>
-        )}
-      </section>
-
-      {later.length > 0 && (
-        <section>
-          <button onClick={() => setShowLater((v) => !v)} className="text-lg font-medium mb-3 inline-flex items-center gap-2">
-            Sedute proposte più avanti ({later.length})
-            <span className="text-sm font-normal text-stone-500 underline underline-offset-2">
-              {showLater ? "nascondi" : "mostra"}
+      {due.length > 0 && (
+        <section className="rounded-2xl border-2 border-clay-300 bg-clay-100/50 p-3 sm:p-5">
+          <h2 className="text-lg font-semibold mb-4 flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-full bg-clay-600 text-white inline-flex items-center justify-center shrink-0">
+              <BellRing className="w-5 h-5" />
             </span>
-          </button>
-          <p className="text-xs text-stone-500 mb-3">
-            Tengono già occupato l'orario. Compaiono tra le cose da confermare una settimana prima.
-          </p>
-          {showLater && <ul className="space-y-3">{later.map(card)}</ul>}
+            <span className="grow">Da fare</span>
+            <span className="min-w-7 h-7 px-2 rounded-full bg-clay-600 text-white text-sm leading-7 text-center">{due.length}</span>
+          </h2>
+          <ul className="space-y-3">{due.map(card)}</ul>
         </section>
       )}
-
-      {awaiting.length > 0 && (
-        <section className={panel + " border-dashed border-stone-400 bg-white/40"}>
-          <SectionTitle icon={<Banknote className="w-5 h-5" />} color="bg-stone-600" title="In attesa di bonifico" count={awaiting.length} />
-          <ul className="space-y-3">
-            {awaiting.map(card)}
-          </ul>
-        </section>
-      )}
-
-      <section className={panel + " border-sage-300 bg-sage-100/40"}>
-        <SectionTitle icon={<CalendarCheck className="w-5 h-5" />} color="bg-sage-700" title="Appuntamenti confermati" count={upcoming.length} />
-        {upcoming.length === 0 ? (
-          <p className="text-sm text-stone-500">Nessun appuntamento in programma.</p>
-        ) : (
-          <ul className="space-y-3">
-            {upcoming.map(card)}
-          </ul>
-        )}
-      </section>
-
-      <section>
-        <button onClick={() => setShowArchive((v) => !v)} className="text-sm text-stone-600 underline underline-offset-2">
-          {showArchive ? "Nascondi l'archivio" : `Mostra l'archivio (${archive.length})`}
-        </button>
-        {showArchive && (
-          <ul className="space-y-3 mt-3">
-            {archive.map(card)}
-          </ul>
-        )}
-      </section>
-    </main>
+    </div>
   );
 
-  // Comandi adatti allo stato della seduta, uguali qui e nella scheda Pazienti.
+  // Comandi adatti allo stato della seduta, uguali in «Da fare» e nella scheda del paziente.
   function actionsFor(b: Booking): ReactNode {
     if (pending.includes(b)) return b.status === "proposed" ? proposedDueActions(b) : pendingActions(b);
     if (later.includes(b)) return proposedActions(b, false);
     if (awaiting.includes(b)) return awaitingActions(b);
     if (upcoming.includes(b)) return upcomingActions(b);
-    return <ArchiveActions b={b} busy={busy === b.id} onDelete={() => void act("delete", b)} />;
+    return null; // svolta o chiusa: si può solo eliminare, dall'elenco delle sedute
   }
   function proposedDueActions(b: Booking) {
     return (
@@ -774,15 +759,6 @@ export default function Bookings({
           {b.status === "paid" ? "Confermato e pagato." : "Confermato."}
         </p>
         <div className="flex flex-wrap gap-2">
-          <button
-            className={primary + " inline-flex items-center gap-1"}
-            onClick={() => {
-              setNotice("");
-              setPlanner({ kind: "schedule", id: b.id });
-            }}
-          >
-            <CalendarPlus className="w-4 h-4" /> Fissa il prossimo appuntamento
-          </button>
           <button className={secondary} disabled={busy === b.id} onClick={() => openMail(b, "confirm")}>
             Scrivi la conferma
           </button>
@@ -839,31 +815,11 @@ export default function Bookings({
   }
 }
 
-// Ogni gruppo ha la sua cornice colorata, con uno sfondo appena accennato, per non confonderli.
-const panel = "rounded-2xl border-2 p-3 sm:p-5";
-function SectionTitle({ icon, color, title, count }: { icon: ReactNode; color: string; title: string; count: number }) {
-  return (
-    <h2 className="text-lg font-semibold mb-4 flex items-center gap-2.5">
-      <span className={"w-9 h-9 rounded-full text-white inline-flex items-center justify-center shrink-0 " + color}>{icon}</span>
-      <span className="grow">{title}</span>
-      <span className={"min-w-7 h-7 px-2 rounded-full text-white text-sm leading-7 text-center " + color}>{count}</span>
-    </h2>
-  );
-}
-
-const STATUS_TEXT: Record<string, string> = {
-  declined: "Rifiutata",
-  cancelled: "Annullata",
-  expired: "Scaduta (non confermata o non pagata in tempo)",
-  confirmed: "Svolta",
-  paid: "Svolta (pagata)",
-};
-
-function ArchiveActions({ b, busy, onDelete }: { b: Booking; busy: boolean; onDelete: () => void }) {
+// Elimina una sola seduta (svolta, annullata, rifiutata o scaduta).
+export function DeleteSession({ b, busy, onDelete }: { b: Booking; busy: boolean; onDelete: () => void }) {
   const [ask, setAsk] = useState(false);
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="text-stone-500">{STATUS_TEXT[b.status] ?? b.status}</span>
       {ask ? (
         <>
           <span>
@@ -878,7 +834,7 @@ function ArchiveActions({ b, busy, onDelete }: { b: Booking; busy: boolean; onDe
           </button>
         </>
       ) : (
-        <button className="text-red-700 hover:text-red-800 underline underline-offset-2" onClick={() => setAsk(true)}>
+        <button className="text-xs text-red-700 hover:text-red-800 underline underline-offset-2" disabled={busy} onClick={() => setAsk(true)}>
           Elimina
         </button>
       )}

@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { FormEvent } from "react";
-import { ChevronDown, Loader2, Mail, Pencil, Phone, Search } from "lucide-react";
-import { isDone, isToPay, type Booking, type BookingAction, type PatientData, type RequestsApi } from "@/admin/api";
-import Bookings from "@/admin/Bookings";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { CalendarPlus, ChevronDown, Loader2, Mail, Pencil, Phone, Search } from "lucide-react";
+import { isDone, isTodo, isToPay, type Booking, type BookingAction, type PatientData, type RequestsApi } from "@/admin/api";
+import Bookings, { DeleteSession, type BookingFocus } from "@/admin/Bookings";
 import MailBox from "@/admin/MailBox";
 import { freeMail } from "@/admin/messages";
 import PatientDot from "@/admin/PatientDot";
 import { buildPatients, type Patient } from "@/admin/patientList";
 import { emailError, personNameError, phoneError } from "@/lib/validation";
 
-// Anagrafica dei pazienti: sedute fatte, pagate, da pagare e in programma.
+// Scheda unica dei pazienti e dei loro appuntamenti: in alto «Da fare» (ciò che
+// aspetta una decisione), sotto i pazienti con sedute, pagamenti e contatti.
 //
 // PRIVACY: non è un secondo archivio. Si ricava ogni volta dagli appuntamenti già
 // salvati, senza copiare dati; non c'è nessun campo per note o motivi della
@@ -24,6 +25,7 @@ const whenFmt = new Intl.DateTimeFormat("it-IT", {
   hour: "2-digit",
   minute: "2-digit",
 });
+const nextFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const dayFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, day: "numeric", month: "long", year: "numeric" });
 
 function statusText(b: Booking, now: number): string {
@@ -51,17 +53,42 @@ const isEditable = (b: Booking, now: number) =>
 const button = "px-3 py-1.5 rounded-full text-sm border disabled:opacity-60";
 const secondary = button + " bg-white border-stone-300 hover:border-sage-400";
 
-export default function Patients({ api, onChange }: { api: RequestsApi; onChange: () => void }) {
+const CLOSED = ["declined", "cancelled", "expired"];
+
+type Filter = "all" | "planned" | "toPay" | "closed";
+
+// Porta alla voce di «Da fare» e la fa lampeggiare.
+function showTodo(id: string) {
+  const card = document.getElementById(`booking-${id}`);
+  if (!card) return;
+  card.scrollIntoView({ block: "center" });
+  card.classList.remove("animate-spot");
+  void card.offsetWidth; // fa ripartire il lampeggio
+  card.classList.add("animate-spot");
+}
+
+export default function Patients({ api, focus, onChange }: { api: RequestsApi; focus?: BookingFocus; onChange: () => void }) {
   const [rows, setRows] = useState<Booking[] | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [onlyToPay, setOnlyToPay] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all");
   const [open, setOpen] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [session, setSession] = useState<string | null>(null); // seduta aperta
-  const [wide, setWide] = useState(false); // calendario aperto
+  const [next, setNext] = useState<{ id: string; n: number } | null>(null); // prossimo appuntamento
+  const [wide, setWide] = useState(false); // calendario aperto, in una seduta
+  const [wideTop, setWideTop] = useState(false); // calendario aperto, in alto
+  const [wideNext, setWideNext] = useState(false);
+  // Le parti della pagina leggono gli appuntamenti per conto loro: quando una li
+  // cambia, le altre li rileggono.
+  const [topReload, setTopReload] = useState(0);
+  const [cardReload, setCardReload] = useState(0);
+  const [topReady, setTopReady] = useState(false);
+  const ready = useCallback(() => setTopReady(true), []);
+  const [spot, setSpot] = useState<string | null>(null); // seduta cliccata nel calendario
+  const focused = useRef(false);
   const [writing, setWriting] = useState<string | null>(null);
   const [sent, setSent] = useState<{ key: string; text: string } | null>(null);
 
@@ -78,10 +105,39 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
     void load();
   }, [load]);
 
-  const patients = useMemo(() => buildPatients(rows ?? [], Date.now(), open), [rows, open]);
+  // In ordine di prossima seduta; chi non ne ha viene dopo, in ordine alfabetico.
+  const patients = useMemo(
+    () =>
+      buildPatients(rows ?? [], Date.now(), open).sort((a, b) =>
+        a.next && b.next ? Date.parse(a.next) - Date.parse(b.next) : a.next ? -1 : b.next ? 1 : 0,
+      ),
+    [rows, open],
+  );
+
+  // Dal calendario: si apre il paziente su quella seduta. Se è ancora da gestire la
+  // mostra «Da fare».
+  const openId = focus && "open" in focus ? focus.open : null;
+  useEffect(() => {
+    if (!openId || !rows || focused.current) return;
+    focused.current = true;
+    const t = Date.now();
+    const b = rows.find((x) => x.id === openId);
+    if (!b || isTodo(b, t)) return;
+    const p = buildPatients(rows, t).find((x) => x.sessions.includes(b));
+    if (!p) return;
+    setOpen(p.key);
+    if (isEditable(b, t)) setSession(b.id);
+    setSpot(b.id);
+  }, [openId, rows]);
+  useEffect(() => {
+    if (spot && topReady) document.getElementById(`session-${spot}`)?.scrollIntoView({ block: "center" });
+  }, [spot, topReady]);
+
   const openSession = (id: string | null) => {
     setSession(id);
     setWide(false);
+    setNext(null);
+    setWideNext(false);
   };
 
   if (rows === null) {
@@ -101,6 +157,7 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
       if ((await api.manageBooking(action, id)).code) failed = true;
     }
     await load();
+    setTopReload((n) => n + 1);
     onChange();
     setBusy(false);
     if (failed) setError("L'operazione non è riuscita. Ho aggiornato l'elenco: controlla e riprova.");
@@ -108,30 +165,61 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
 
   const now = Date.now();
   const q = query.trim().toLowerCase();
+  const matches = (x: { name: string; surname: string; email: string | null; phone: string | null }) =>
+    !q || `${x.name} ${x.surname} ${x.name} ${x.email ?? ""} ${x.phone ?? ""}`.toLowerCase().includes(q);
   const shown = patients.filter(
-    (p) =>
-      (!onlyToPay || p.toPay > 0) &&
-      (!q || `${p.name} ${p.surname} ${p.name} ${p.email ?? ""} ${p.phone ?? ""}`.toLowerCase().includes(q)),
+    (p) => (filter === "toPay" ? p.toPay > 0 : filter === "planned" ? p.planned > 0 : true) && matches(p),
   );
-  const toPayTotal = patients.reduce((n, p) => n + p.toPay, 0);
+  // Richieste rifiutate, annullate o scadute di chi non è (più) un paziente.
+  const closed = rows.filter((b) => CLOSED.includes(b.status) && !patients.some((p) => p.sessions.includes(b))).reverse();
+  const closedShown = closed.filter(matches);
   const overdueTotal = patients.reduce((n, p) => n + p.overdue, 0);
+  const changedBelow = () => {
+    void load();
+    setTopReload((n) => n + 1);
+    onChange();
+  };
+  const filters: { id: Filter; label: string; count: number }[] = [
+    { id: "all", label: "Tutti", count: patients.length },
+    { id: "planned", label: "In programma", count: patients.filter((p) => p.planned > 0).length },
+    { id: "toPay", label: "Da pagare", count: patients.filter((p) => p.toPay > 0).length },
+    { id: "closed", label: "Richieste chiuse", count: closed.length },
+  ];
 
   return (
-    <main className={(wide ? "max-w-6xl" : "max-w-3xl") + " mx-auto px-4 py-6 space-y-5"}>
-      <div>
-        <h2 className="text-lg font-medium mb-1">Pazienti</h2>
-        <p className="text-sm text-stone-600">
-          {patients.length} {patients.length === 1 ? "paziente" : "pazienti"} · sedute da pagare:{" "}
-          <strong>{toPayTotal}</strong>, di cui già svolte: <strong>{overdueTotal}</strong>
-        </p>
-        <p className="text-xs text-stone-500 mt-1">
-          L'elenco nasce dagli appuntamenti inseriti qui: una seduta conta come svolta quando è confermata e il suo orario è
-          passato. Solo dati di contatto e sedute, nessuna nota clinica.
-        </p>
-      </div>
+    <main className={(wide || wideTop || wideNext ? "max-w-6xl" : "max-w-3xl") + " mx-auto px-4 py-6 space-y-5"}>
+      <Bookings
+        api={api}
+        focus={focus}
+        reload={topReload}
+        onPlanner={setWideTop}
+        onReady={ready}
+        onChange={() => {
+          void load();
+          setCardReload((n) => n + 1);
+          onChange();
+        }}
+        heading={
+          <>
+            <h2 className="text-lg font-medium">Pazienti</h2>
+            <p className="text-xs text-stone-500">Dati di contatto e sedute, nessuna nota clinica.</p>
+          </>
+        }
+      />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="relative flex-1 min-w-52">
+      {overdueTotal > 0 && filter !== "toPay" && (
+        <p className="text-sm text-clay-900 bg-clay-100 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            <strong>{overdueTotal}</strong> {overdueTotal === 1 ? "seduta svolta è ancora da pagare" : "sedute svolte sono ancora da pagare"}.
+          </span>
+          <button className="underline underline-offset-2" onClick={() => setFilter("toPay")}>
+            Mostra chi deve pagare
+          </button>
+        </p>
+      )}
+
+      <div className="space-y-3">
+        <label className="relative block">
           <span className="sr-only">Cerca un paziente</span>
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
           <input
@@ -143,10 +231,18 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
             className="w-full rounded-lg border border-stone-300 pl-9 pr-3 py-2 bg-white text-sm"
           />
         </label>
-        <label className="text-sm inline-flex items-center gap-2">
-          <input type="checkbox" checked={onlyToPay} onChange={(e) => setOnlyToPay(e.target.checked)} />
-          Solo con sedute da pagare
-        </label>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filtra">
+          {filters.map((f) => (
+            <button
+              key={f.id}
+              aria-pressed={filter === f.id}
+              onClick={() => setFilter(f.id)}
+              className={filter === f.id ? button + " bg-sage-700 border-sage-700 text-white" : secondary}
+            >
+              {f.label} ({f.count})
+            </button>
+          ))}
+        </div>
       </div>
 
       {error && (
@@ -155,7 +251,27 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
         </p>
       )}
 
-      {shown.length === 0 ? (
+      {filter === "closed" ? (
+        closedShown.length === 0 ? (
+          <p className="text-sm text-stone-500">Nessuna richiesta chiusa.</p>
+        ) : (
+          <ul className="space-y-3">
+            {closedShown.map((b) => (
+              <li key={b.id} className="bg-white rounded-xl border border-stone-200 p-4 flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span>
+                  <span className="font-medium">
+                    {b.name} {b.surname}
+                  </span>
+                  <span className="block text-xs text-stone-500">
+                    {statusText(b, now)} · era per il {whenFmt.format(new Date(b.starts_at))}
+                  </span>
+                </span>
+                <DeleteSession b={b} busy={busy} onDelete={() => void act("delete", [b.id])} />
+              </li>
+            ))}
+          </ul>
+        )
+      ) : shown.length === 0 ? (
         <p className="text-sm text-stone-500">
           {patients.length === 0 ? "Ancora nessun paziente: comparirà qui con il primo appuntamento." : "Nessun paziente trovato."}
         </p>
@@ -177,19 +293,29 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                     setSent(null);
                   }}
                 >
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="font-medium">
-                      <PatientDot name={`${p.name} ${p.surname}`} />
-                      {p.name} {p.surname}
+                  <span className="flex items-center gap-2">
+                    <span className="grow flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="font-medium">
+                        <PatientDot name={`${p.name} ${p.surname}`} />
+                        {p.name} {p.surname}
+                      </span>
+                      <Pill className={p.next ? "bg-sage-100 text-sage-800" : "bg-stone-100 text-stone-600"}>
+                        {p.next ? `Prossima: ${nextFmt.format(new Date(p.next))}` : "Nessuna seduta fissata"}
+                      </Pill>
+                      {p.toPay > 0 && (
+                        <Pill className={p.overdue > 0 ? "bg-clay-200 text-clay-900" : "bg-stone-100 text-stone-600"}>{p.toPay} da pagare</Pill>
+                      )}
                     </span>
-                    <ChevronDown className={"w-4 h-4 text-stone-500 transition-transform " + (isOpen ? "rotate-180" : "")} />
+                    <ChevronDown className={"w-4 h-4 shrink-0 text-stone-500 transition-transform " + (isOpen ? "rotate-180" : "")} />
                   </span>
-                  <span className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
-                    <Stat label="Svolte" value={p.done} />
-                    <Stat label="Pagate" value={p.paid} />
-                    <Stat label="Da pagare" value={p.toPay} alert={p.overdue > 0} />
-                    <Stat label="In programma" value={p.planned} />
-                  </span>
+                  {isOpen && (
+                    <span className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
+                      <Stat label="Svolte" value={p.done} />
+                      <Stat label="Pagate" value={p.paid} />
+                      <Stat label="Da pagare" value={p.toPay} alert={p.overdue > 0} />
+                      <Stat label="In programma" value={p.planned} />
+                    </span>
+                  )}
                 </button>
 
                 {isOpen && (
@@ -235,6 +361,7 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                         onSaved={async () => {
                           const list = await api.listBookings().catch(() => null);
                           setEditing(null);
+                          setTopReload((n) => n + 1);
                           onChange();
                           if (!list) return load();
                           setRows(list);
@@ -266,9 +393,28 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                       />
                     )}
 
+                    <button
+                      className={button + " bg-sage-700 border-sage-700 text-white hover:bg-sage-800 inline-flex items-center gap-1"}
+                      disabled={busy}
+                      onClick={() => {
+                        const from = p.sessions.find((b) => !CLOSED.includes(b.status) && b.status !== "pending") ?? p.sessions[0];
+                        openSession(null);
+                        setNext({ id: from.id, n: (next?.n ?? 0) + 1 });
+                      }}
+                    >
+                      <CalendarPlus className="w-4 h-4" /> Fissa il prossimo appuntamento
+                    </button>
+                    {next && (
+                      <Bookings key={next.n} api={api} next={next.id} reload={cardReload} onPlanner={setWideNext} onChange={changedBelow} />
+                    )}
+
                     <ul className="divide-y divide-stone-100">
                       {p.sessions.map((b) => (
-                        <li key={b.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+                        <li
+                          key={b.id}
+                          id={`session-${b.id}`}
+                          className={"py-2 flex flex-wrap items-center justify-between gap-2 text-sm rounded-lg " + (spot === b.id ? "animate-spot" : "")}
+                        >
                           <span>
                             {whenFmt.format(new Date(b.starts_at))}
                             <span className="block text-xs text-stone-500">
@@ -292,7 +438,11 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                               Segna non pagata
                             </button>
                           )}
-                          {(isEditable(b, now) || session === b.id) && (
+                          {isTodo(b, now) && session !== b.id ? (
+                            <button className={secondary} onClick={() => showTodo(b.id)}>
+                              Vai a «Da fare»
+                            </button>
+                          ) : (isEditable(b, now) || session === b.id) && (
                             <button
                               className={secondary}
                               disabled={busy}
@@ -302,17 +452,18 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                               {session === b.id ? "Chiudi" : "Modifica"}
                             </button>
                           )}
+                          {!isEditable(b, now) && !isTodo(b, now) && (
+                            <DeleteSession b={b} busy={busy} onDelete={() => void act("delete", [b.id])} />
+                          )}
                           </span>
                           {session === b.id && (
                             <div className="w-full rounded-xl border border-stone-200 bg-stone-50 p-3">
                               <Bookings
                                 api={api}
                                 single={b.id}
+                                reload={cardReload}
                                 onPlanner={setWide}
-                                onChange={() => {
-                                  void load();
-                                  onChange();
-                                }}
+                                onChange={changedBelow}
                               />
                             </div>
                           )}
@@ -444,6 +595,10 @@ function EditPatient({ api, patient, onClose, onSaved }: { api: RequestsApi; pat
       </div>
     </form>
   );
+}
+
+function Pill({ className, children }: { className: string; children: ReactNode }) {
+  return <span className={"text-xs rounded-full px-2.5 py-0.5 " + className}>{children}</span>;
 }
 
 function Stat({ label, value, alert = false }: { label: string; value: number; alert?: boolean }) {

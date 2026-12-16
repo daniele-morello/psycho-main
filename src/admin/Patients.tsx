@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { CalendarPlus, ChevronDown, Loader2, Mail, Pencil, Phone, Search } from "lucide-react";
-import { isDone, isTodo, type Booking, type BookingAction, type PatientData, type PaymentInfo, type PaymentMethod, type RequestsApi } from "@/admin/api";
+import { hasMoveRequest, isDone, isTodo, type Booking, type BookingAction, type PatientData, type PaymentInfo, type PaymentMethod, type RequestsApi } from "@/admin/api";
 import Bookings, { DeleteSession, type BookingFocus } from "@/admin/Bookings";
 import MailBox from "@/admin/MailBox";
 import { freeMail, mailErrorOr, paidMail, sentNotice } from "@/admin/messages";
@@ -54,6 +54,7 @@ function labelsOf(b: Booking, now: number): { tone: Tone; text: string }[] {
       : b.payment_waived
         ? { tone: "gray", text: "Gratuita" }
         : { tone: done ? "orange" : "yellow", text: "Da pagare" },
+    ...(hasMoveRequest(b, now) ? [{ tone: "yellow" as const, text: "Chiede un altro orario" }] : []),
   ];
 }
 

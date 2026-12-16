@@ -101,20 +101,35 @@ export function paidMail(b: Booking, paid: PaymentInfo): Message {
 
 // Cambio di orario: data e ora nuove, e cosa resta da fare.
 export function movedMail(b: Booking): Message {
+  // È l'orario che ha chiesto il paziente.
+  const asked = !!b.move_requested_to && Date.parse(b.move_requested_to) === Date.parse(b.starts_at);
   return {
     subject: "Cambio di orario dell'appuntamento – Dr.ssa Ceglia",
     text: letter(
       b.name,
-      `ti scrivo per spostare il nostro appuntamento ${modeLabel(b)} a ${when(b.starts_at)}.`,
+      asked
+        ? `confermo il cambio di orario che hai chiesto: il nostro appuntamento ${modeLabel(b)} è spostato a ${when(b.starts_at)}.`
+        : `ti scrivo per spostare il nostro appuntamento ${modeLabel(b)} a ${when(b.starts_at)}.`,
       b.status === "pending"
         ? "Ti scriverò per confermare l'appuntamento."
         : b.status === "awaiting_payment" && b.payment_deadline
           ? `Ti ricordo di effettuare il bonifico entro ${shortWhen(b.payment_deadline)}, con causale «${reasonFor(b)}».`
           : null,
-      "Se il nuovo orario non ti è possibile, fammelo sapere.",
+      asked ? null : "Se il nuovo orario non ti è possibile, fammelo sapere.",
     ),
   };
 }
+
+// Orario chiesto dal paziente, non accettato: resta quello di prima.
+export const moveDeclinedMail = (b: Booking): Message => ({
+  subject: "La tua richiesta di cambio orario – Dr.ssa Ceglia",
+  text: letter(
+    b.name,
+    `purtroppo non posso spostare il nostro appuntamento${b.move_requested_to ? ` a ${when(b.move_requested_to)}` : ""}.`,
+    `Resta valido l'orario già fissato: ${when(b.starts_at)}, ${modeLabel(b)}.`,
+    "Se non ti è possibile, fammelo sapere e cerchiamo insieme un altro orario.",
+  ),
+});
 
 export const declineMail = (b: Booking): Message => ({
   subject: "La tua richiesta di appuntamento – Dr.ssa Ceglia",

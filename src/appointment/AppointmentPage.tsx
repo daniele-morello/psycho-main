@@ -4,7 +4,8 @@ import { CalendarClock, CheckCircle2, Loader2 } from "lucide-react";
 import type { Appointment, AppointmentApi } from "@/appointment/api";
 
 // Pagina aperta dai pulsanti «Modifica» e «Annulla» dell'email. Nulla cambia finché
-// il paziente non conferma qui.
+// il paziente non conferma qui. «Modifica» manda solo una richiesta: il nuovo orario
+// vale quando la professionista lo accetta. «Annulla» ha effetto subito.
 
 export type View = "move" | "cancel";
 
@@ -95,7 +96,7 @@ export default function AppointmentPage({ api, first }: { api: AppointmentApi | 
     setError("");
     try {
       await action();
-      if (kind === "move") setData((d) => (d && chosen ? { ...d, starts_at: chosen } : d));
+      if (kind === "move") setData((d) => (d && chosen ? { ...d, requested_to: chosen } : d));
       setDone(kind);
     } catch (e) {
       const code = (e as Error).message;
@@ -149,10 +150,26 @@ export default function AppointmentPage({ api, first }: { api: AppointmentApi | 
         <>
           <h2 role="status" className="text-lg font-medium flex items-center gap-2">
             <CheckCircle2 className="w-5 h-5 text-sage-700" aria-hidden />
-            {done === "move" ? "Appuntamento spostato" : "Appuntamento annullato"}
+            {done === "move" ? "Richiesta inviata" : "Appuntamento annullato"}
           </h2>
-          {done === "move" ? details : <p>L'appuntamento di {when(data.starts_at)} è annullato.</p>}
-          <p>Riceverai a breve un'email di conferma.</p>
+          {done === "move" ? (
+            <>
+              <p>
+                Hai chiesto di spostare l'appuntamento a{" "}
+                <strong className="font-medium">{data.requested_to && when(data.requested_to)}</strong>.
+              </p>
+              <p>
+                Il cambio non è ancora confermato: riceverai un'email con la risposta della dottoressa. Fino ad allora resta valido
+                l'orario attuale:
+              </p>
+              {details}
+            </>
+          ) : (
+            <>
+              <p>L'appuntamento di {when(data.starts_at)} è annullato.</p>
+              <p>Riceverai a breve un'email di conferma.</p>
+            </>
+          )}
         </>
       );
     }
@@ -189,6 +206,12 @@ export default function AppointmentPage({ api, first }: { api: AppointmentApi | 
     return (
       <>
         {details}
+        {data.requested_to && (
+          <p className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3">
+            Hai chiesto di spostarlo a <strong className="font-medium">{when(data.requested_to)}</strong>. La richiesta aspetta la
+            conferma della dottoressa. Se ora scegli un altro orario, sostituisce quello già chiesto.
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-1 rounded-full bg-stone-100 p-1" role="group" aria-label="Cosa vuoi fare">
           {(["move", "cancel"] as const).map((v) => (
             <button
@@ -212,7 +235,7 @@ export default function AppointmentPage({ api, first }: { api: AppointmentApi | 
         )}
         {view === "cancel" ? cancelView(data) : moveView()}
         <p className="text-sm text-stone-600">
-          Puoi modificare o annullare fino a {when(data.limit)}
+          Puoi chiedere un cambio o annullare fino a {when(data.limit)}
           {data.hours > 0 && <>, cioè {hoursText(data.hours)} prima della seduta</>}.
         </p>
       </>
@@ -265,7 +288,7 @@ export default function AppointmentPage({ api, first }: { api: AppointmentApi | 
     }
     return (
       <div className="space-y-4">
-        <p>Scegli il nuovo orario:</p>
+        <p>Scegli il nuovo orario. Il cambio vale solo dopo la conferma della dottoressa.</p>
         {byDay.slice(0, days).map((list) => (
           <fieldset key={list[0]} disabled={busy}>
             <legend className="text-sm font-medium mb-2 first-letter:uppercase">{dayFmt.format(new Date(list[0]))}</legend>
@@ -298,10 +321,10 @@ export default function AppointmentPage({ api, first }: { api: AppointmentApi | 
         {chosen && (
           <div className="sticky bottom-3 rounded-xl border border-sage-300 bg-white p-4 shadow-lg space-y-3">
             <p>
-              Nuovo orario: <strong className="font-medium">{when(chosen)}</strong>
+              Orario richiesto: <strong className="font-medium">{when(chosen)}</strong>
             </p>
             <button className={primary + " w-full"} disabled={busy} onClick={() => api && void run("move", () => api.move(chosen))}>
-              {busy && <Loader2 className="w-4 h-4 animate-spin" />} Conferma il nuovo orario
+              {busy && <Loader2 className="w-4 h-4 animate-spin" />} Chiedi questo orario
             </button>
           </div>
         )}

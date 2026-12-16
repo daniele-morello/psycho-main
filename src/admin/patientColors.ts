@@ -3,7 +3,7 @@ import { createContext, useContext } from "react";
 // Un colore per paziente, uguale in tutta l'area riservata. Nasce dal nome mentre si disegna la
 // pagina: non si salva da nessuna parte. È solo un aiuto, il nome resta scritto.
 
-export type PatientColor = { solid: string; soft: string; line: string; text: string; dot: string };
+export type PatientColor = { dot: string; soft: string; text: string };
 
 // Tavolozza «Calendario»: azzurro, rosso, verde, viola, arancio, blu, rosa, grigio.
 // Oltre otto pazienti si ripetono più scuri.
@@ -12,13 +12,11 @@ const BASES = ["#0277bd", "#d50000", "#0b8043", "#8e24aa", "#d8430f", "#3f51b5",
 const mix = (hex: string, amount: number, to: 0 | 255) =>
   `rgb(${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - amount) + to * amount)).join(" ")})`;
 const shade = (light: number, dark: number) => (hex: string): PatientColor => ({
-  solid: mix(hex, light, 255),
-  soft: mix(hex, light + 0.14, 255),
-  line: mix(hex, dark, 0),
+  dot: mix(hex, dark, 0), // pieno: cerchietto con le iniziali e appuntamento confermato
+  soft: mix(hex, light, 255),
   text: mix(hex, 0.6, 0),
-  dot: mix(hex, dark, 0), // cerchietto con le iniziali
 });
-const PALETTE = [...BASES.map(shade(0.76, 0)), ...BASES.map(shade(0.64, 0.3)), ...BASES.map(shade(0.52, 0.5))];
+const PALETTE = [...BASES.map(shade(0.9, 0)), ...BASES.map(shade(0.82, 0.3)), ...BASES.map(shade(0.74, 0.5))];
 
 const keyOf = (name: string) => name.trim().toLowerCase();
 function hash(s: string): number {
@@ -49,10 +47,9 @@ export function patientColors(names: string[]): (name: string) => PatientColor {
 export const PatientColors = createContext(patientColors([]));
 export const usePatientColors = () => useContext(PatientColors);
 
-// Confermato: pieno, con una riga a sinistra. Da confermare: chiaro e tratteggiato.
-export const patientStyle = (c: PatientColor, tentative: boolean) => ({
-  color: c.text,
-  background: tentative ? c.soft : c.solid,
-  border: tentative ? `1px dashed ${c.line}` : "1px solid transparent",
-  borderLeft: tentative ? `1px dashed ${c.line}` : `3px solid ${c.line}`,
-});
+// Confermato: pieno, lo stesso colore del cerchietto. Da confermare: chiaro e
+// tratteggiato in quel colore.
+export const patientStyle = (c: PatientColor, tentative: boolean) =>
+  tentative
+    ? { color: c.text, background: c.soft, border: `1.5px dashed ${c.dot}` }
+    : { color: "#fff", background: c.dot, border: "1px solid #fff" };

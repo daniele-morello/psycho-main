@@ -6,8 +6,11 @@ import { corsHeaders, json, readJson } from "../_shared/http.ts";
 import { CHANGEABLE, changeLimit, patientFooter } from "../_shared/patientLink.ts";
 import { sendStudioMail } from "../_shared/studioMail.ts";
 
-// Il paziente sposta o annulla il proprio appuntamento con i pulsanti dell'email
-// (pagina appuntamento.html).
+// Il paziente chiede di spostare, o annulla, il proprio appuntamento con i pulsanti
+// dell'email (pagina appuntamento.html).
+//
+// Lo spostamento è una richiesta (move_requested_to): l'orario non cambia finché la
+// professionista non lo accetta dall'area riservata. L'annullamento vale subito.
 //
 // Accesso: il codice segreto dell'appuntamento (manage_token), che arriva solo con
 // l'email. Aprire il link non cambia nulla: serve la conferma nella pagina, così i
@@ -24,7 +27,7 @@ const METHODS = "POST";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHANGES_PER_HOUR = 10;
 const COLUMNS =
-  "id,ref,starts_at,ends_at,mode,status,calendar_event_id,payment_deadline,price_cents,payment_method,manage_token,name,surname,email,first:first_booking_id(name,surname,email)";
+  "id,ref,starts_at,ends_at,mode,status,calendar_event_id,payment_deadline,price_cents,payment_method,manage_token,move_requested_to,name,surname,email,first:first_booking_id(name,surname,email)";
 
 type Person = { name: string | null; surname: string | null; email: string | null };
 type Row = BookingRow & Person & {
@@ -32,6 +35,7 @@ type Row = BookingRow & Person & {
   price_cents: number | null;
   payment_method: string | null;
   manage_token: string;
+  move_requested_to: string | null;
   first: Person | null;
 };
 
@@ -69,7 +73,7 @@ async function notify(before: Row, after: Row, hours: number): Promise<void> {
   const who = before.first ?? before;
   const cancelled = after.status === "cancelled";
   const old = formatRome(before.starts_at);
-  const now = formatRome(after.starts_at);
+  const wanted = after.move_requested_to ? formatRome(after.move_requested_to) : "";
   const person = `${who.name ?? ""} ${who.surname ?? ""}`.trim();
   const amount = before.price_cents ? ` di ${(before.price_cents / 100).toFixed(2).replace(".", ",")} €` : "";
   const paid = before.status === "paid";
@@ -77,25 +81,27 @@ async function notify(before: Row, after: Row, hours: number): Promise<void> {
 
   const studio = sendStudioMail({
     to: THERAPIST_EMAIL,
-    subject: cancelled ? "Appuntamento annullato dal paziente" : "Appuntamento spostato dal paziente",
-    heading: cancelled ? "Appuntamento annullato" : "Appuntamento spostato",
+    subject: cancelled ? "Appuntamento annullato dal paziente" : "Cambio di orario da confermare",
+    heading: cancelled ? "Appuntamento annullato" : "Cambio di orario da confermare",
     text: letter(
       cancelled
         ? `${person} ha annullato l'appuntamento ${modeText(before)} di ${old}. L'orario è di nuovo libero.`
-        : `${person} ha spostato l'appuntamento ${modeText(before)}.\nPrima: ${old}\nOra: ${now}`,
+        : `${person} chiede di spostare l'appuntamento ${modeText(before)}.\nOrario attuale: ${old}\nOrario chiesto: ${wanted}`,
       cancelled && paid
         ? `La seduta era già pagata${before.payment_method ? ` (${before.payment_method})` : ""}: va rimborsato l'intero importo${amount}.`
         : null,
       cancelled && awaiting ? "Era in attesa di bonifico: se dovesse arrivare, va rimborsato." : null,
-      "Il calendario dell'area riservata è già aggiornato.",
+      cancelled
+        ? "Il calendario dell'area riservata è già aggiornato."
+        : "Per ora non è cambiato nulla: accetta o rifiuta dall'area riservata, in «Da fare» (https://jerardaceglia.it/admin.html).",
     ),
   });
 
   const patient = who.email
     ? sendStudioMail({
       to: who.email,
-      subject: cancelled ? "Appuntamento annullato – Dr.ssa Ceglia" : "Cambio di orario dell'appuntamento – Dr.ssa Ceglia",
-      heading: cancelled ? "Appuntamento annullato" : "Cambio di orario",
+      subject: cancelled ? "Appuntamento annullato – Dr.ssa Ceglia" : "Richiesta di cambio orario ricevuta – Dr.ssa Ceglia",
+      heading: cancelled ? "Appuntamento annullato" : "Richiesta ricevuta",
       text: cancelled
         ? letter(
           `Gentile ${who.name},`,
@@ -107,10 +113,9 @@ async function notify(before: Row, after: Row, hours: number): Promise<void> {
         )
         : letter(
           `Gentile ${who.name},`,
-          `il nostro appuntamento ${modeText(before)} è spostato a ${now}, come hai chiesto. L'orario precedente (${old}) non è più valido.`,
-          awaiting && after.payment_deadline
-            ? `Per confermarlo ricordati di effettuare il bonifico entro ${formatRome(after.payment_deadline)}, con le coordinate che hai già ricevuto.`
-            : null,
+          `ho ricevuto la tua richiesta di spostare il nostro appuntamento ${modeText(before)} a ${wanted}.`,
+          `Il cambio non è ancora confermato: ti scriverò per dirti se è possibile. Fino ad allora resta valido l'orario attuale, ${old}.`,
+          awaiting ? "Anche la scadenza per il bonifico resta la stessa." : null,
           NOT_YOU,
           SIGNATURE,
         ),
@@ -168,6 +173,7 @@ Deno.serve(async (request: Request) => {
         hours,
         limit: new Date(limit).toISOString(),
         can_change: changeable && limit > now,
+        requested_to: changeable ? booking.move_requested_to : null,
       });
     }
 
@@ -175,15 +181,25 @@ Deno.serve(async (request: Request) => {
     if (limit <= now) return json(request, METHODS, 409, { code: "too_late" });
 
     // Orari liberi: gli stessi calcolati per il sito (orari di lavoro, festività, blocchi,
-    // altri appuntamenti e impegni di Google). Se si aspetta un bonifico, il nuovo orario
-    // deve lasciare il tempo per farlo.
+    // altri appuntamenti e impegni di Google), senza quelli già chiesti da altri. Se si
+    // aspetta un bonifico, il nuovo orario deve lasciare il tempo per farlo.
     const cutoff = cutoffHours * 3_600_000;
-    const freeSlots = async (): Promise<{ slots: number[]; minutes: number } | null> => {
+    const freeSlots = async (): Promise<{ slots: number[] } | null> => {
       const a = await loadAvailability(supabase, now);
       if (!a.ok || a.calendar !== "ok") return null;
+      const { data: asked, error: askedError } = await supabase
+        .from("bookings")
+        .select("move_requested_to")
+        .neq("id", booking.id)
+        .in("status", CHANGEABLE)
+        .not("move_requested_to", "is", null);
+      if (askedError) return null;
+      const length = a.settings.session_minutes * 60_000;
+      const held = (asked ?? []).map((x) => Date.parse(x.move_requested_to as string));
       return {
-        slots: a.slots.filter((t) => booking.status !== "awaiting_payment" || t - cutoff > now),
-        minutes: a.settings.session_minutes,
+        slots: a.slots.filter(
+          (t) => (booking.status !== "awaiting_payment" || t - cutoff > now) && !held.some((h) => Math.abs(h - t) < length),
+        ),
       };
     };
 
@@ -202,15 +218,7 @@ Deno.serve(async (request: Request) => {
       const free = await freeSlots();
       if (!free) return unavailable();
       if (!free.slots.includes(start)) return json(request, METHODS, 409, { code: "slot_taken" });
-      patch = {
-        starts_at: new Date(start).toISOString(),
-        ends_at: new Date(start + free.minutes * 60_000).toISOString(),
-        allow_overlap: false,
-      };
-      if (booking.status === "awaiting_payment") {
-        const current = booking.payment_deadline ? Date.parse(booking.payment_deadline) : start - cutoff;
-        patch.payment_deadline = new Date(Math.min(current, start - cutoff)).toISOString();
-      }
+      patch = { move_requested_to: new Date(start).toISOString() };
     }
 
     // Solo se nel frattempo l'appuntamento non è cambiato (doppio clic, altra scheda).
@@ -223,15 +231,14 @@ Deno.serve(async (request: Request) => {
       .select(COLUMNS)
       .maybeSingle();
     if (updateError) {
-      if (updateError.code === "23P01") return json(request, METHODS, 409, { code: "slot_taken" });
       console.error(JSON.stringify({ event: "patient_change_failed", code: updateError.code ?? "unknown" }));
       return unavailable();
     }
     if (!changed) return json(request, METHODS, 409, { code: "wrong_status" });
     const after = changed as unknown as Row;
-    await syncCalendarEvent(supabase, after);
+    if (action === "cancel") await syncCalendarEvent(supabase, after);
     later(notify(booking, after, hours));
-    return json(request, METHODS, 200, { ok: true, starts_at: after.starts_at, status: after.status });
+    return json(request, METHODS, 200, { ok: true, starts_at: after.starts_at, status: after.status, requested_to: after.move_requested_to });
   } catch (e) {
     console.error(JSON.stringify({ event: "patient_booking_failed", reason: String((e as Error).message).slice(0, 60) }));
     return unavailable();

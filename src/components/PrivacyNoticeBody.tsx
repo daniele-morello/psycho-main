@@ -130,11 +130,12 @@ export default function PrivacyNoticeBody() {
         </p>
         <p>
           <strong>Pulsanti «Modifica» e «Annulla».</strong> Alcune email
-          sull’appuntamento contengono un link personale per spostarlo o annullarlo,
+          sull’appuntamento contengono un link personale per chiedere un altro
+          orario, che la professionista deve confermare, o per annullarlo,
           entro il termine indicato nell’email. La pagina che si apre mostra solo data,
           ora, modalità e stato, non il tuo nome, e non usa cookie. Chi ha il link può
-          cambiare l’appuntamento: non inoltrare l’email ad altri. A ogni cambio
-          ricevete un’email sia tu, se hai fornito un indirizzo, sia la professionista.
+          cambiare l’appuntamento: non inoltrare l’email ad altri. A ogni
+          richiesta o cambio ricevete un’email sia tu, se hai fornito un indirizzo, sia la professionista.
         </p>
         <p>
           <strong>Bonifico.</strong> La causale proposta contiene le parole «Seduta di
@@ -397,7 +398,7 @@ export default function PrivacyNoticeBody() {
           data dell’ultimo aggiornamento.
         </p>
         <p>
-          Ultimo aggiornamento: 16 dicembre 2026 (versione «2026-12-16c»). Insieme a
+          Ultimo aggiornamento: 16 dicembre 2026 (versione «2026-12-16d»). Insieme a
           ogni richiesta viene salvata la versione dell’informativa letta al momento
           dell’invio.
         </p>

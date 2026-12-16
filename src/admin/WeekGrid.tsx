@@ -176,7 +176,7 @@ export default function WeekGrid({
         {data.hours.length > 0 && <Legend className="bg-hatch border border-stone-300" text="Fuori dagli orari di lavoro" />}
         <Legend className="bg-stone-300" text="Occupato nel tuo calendario" />
         <Legend className="bg-stripes border border-stone-300" text="Bloccato" />
-        <Legend className="bg-gradient-to-r from-sky-200 via-orange-200 to-fuchsia-200" text="Appuntamento, un colore per paziente" />
+        <Legend className="bg-gradient-to-r from-sky-700 via-red-600 to-purple-700" text="Appuntamento, un colore per paziente" />
         <Legend className="border border-dashed border-stone-500" text="Chiaro e tratteggiato: da confermare" />
         {selected.length > 0 && <Legend className="bg-sage-700" text="Scelta: tienila premuta per spostarla" />}
       </div>

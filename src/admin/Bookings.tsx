@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AlertTriangle, Bell, CalendarPlus, Clock, Loader2, Mail, Phone, RefreshCw, Repeat } from "lucide-react";
 import {
+  hasMoveRequest,
   isProposedDue,
   type Booking,
   type BookingAction,
@@ -17,6 +18,7 @@ import {
   declineMail,
   mailErrorOr,
   modeLabel,
+  moveDeclinedMail,
   movedMail,
   reasonFor,
   sentNotice,
@@ -56,7 +58,7 @@ const ERRORS: Record<string, string> = {
   not_found: "La prenotazione non esiste più. Ho aggiornato l'elenco.",
 };
 
-type MailKind = "confirm" | "transfer" | "moved" | "decline" | "cancel";
+type MailKind = "confirm" | "transfer" | "moved" | "moveDeclined" | "decline" | "cancel";
 // Cambio ancora da salvare: si applica solo quando si conferma nel riquadro dell'email.
 type Change = {
   preview: Booking; // la prenotazione come sarà: serve al testo dell'email
@@ -74,6 +76,7 @@ type OpenMail = {
 function messageFor(kind: MailKind, b: Booking, payment: PaymentSettings | null): Message {
   if (kind === "transfer") return transferMail(b, payment);
   if (kind === "moved") return movedMail(b);
+  if (kind === "moveDeclined") return moveDeclinedMail(b);
   if (kind === "decline") return declineMail(b);
   if (kind === "cancel") return cancelMail(b);
   return confirmMail(b, payment);
@@ -81,7 +84,7 @@ function messageFor(kind: MailKind, b: Booking, payment: PaymentSettings | null)
 // Email con i pulsanti «Modifica» e «Annulla». Il server ricontrolla e li toglie se il
 // termine è passato.
 const canManage = (kind: MailKind, b: Booking, payment: PaymentSettings | null) =>
-  ["confirm", "transfer", "moved"].includes(kind) &&
+  ["confirm", "transfer", "moved", "moveDeclined"].includes(kind) &&
   ["confirmed", "awaiting_payment", "paid"].includes(b.status) &&
   Date.parse(b.starts_at) - (payment?.refund_notice_hours ?? 0) * HOUR > Date.now();
 export type BookingFocus = { open: string } | { create: true; at?: number };
@@ -204,7 +207,8 @@ export default function Bookings({
   const later = rows.filter((b) => b.status === "proposed" && !isProposedDue(b, now));
   const awaiting = rows.filter((b) => b.status === "awaiting_payment");
   const upcoming = rows.filter((b) => (b.status === "confirmed" || b.status === "paid") && Date.parse(b.ends_at) > now);
-  const due = [...pending, ...awaiting];
+  const asking = rows.filter((b) => hasMoveRequest(b, now)); // chiedono un altro orario
+  const due = [...asking, ...pending, ...awaiting.filter((b) => !asking.includes(b))];
 
   // Ultima seduta fissata del paziente: da lì si propone la successiva.
   const rootOf = (b: Booking) => b.first_booking_id ?? b.id;
@@ -299,7 +303,7 @@ export default function Bookings({
     );
   };
 
-  const moveButton = (b: Booking) => (
+  const moveButton = (b: Booking, label = "Sposta") => (
     <button
       className={secondary}
       disabled={busy === b.id}
@@ -309,7 +313,7 @@ export default function Bookings({
         setPlanner({ kind: "move", id: b.id });
       }}
     >
-      Sposta
+      {label}
     </button>
   );
 
@@ -381,6 +385,15 @@ export default function Bookings({
       run: () => api.move(b.id, start, allowOverlap),
     });
   };
+  // Orario chiesto dal paziente: se accettato è un normale spostamento.
+  const prepareMoveDeclined = (b: Booking, requested: string) =>
+    prepare(b, "moveDeclined", {
+      preview: b,
+      note: `L'appuntamento resta a ${when(b.starts_at)}.`,
+      submit: "Rifiuta il cambio",
+      done: "Cambio di orario rifiutato, senza inviare email. L'appuntamento resta com'era.",
+      run: () => api.declineMove(b.id, requested),
+    });
   const prepareDecline = (b: Booking) =>
     prepare(b, "decline", {
       preview: b,
@@ -423,7 +436,7 @@ export default function Bookings({
   };
   // Esito: accanto alla seduta se resta dov'è, altrimenti in cima con il nome.
   const tell = (b: Booking, kind: MailKind, text: string) => {
-    const stays = single ? b.id === single && kind !== "cancel" : kind === "transfer" || kind === "moved";
+    const stays = single ? b.id === single && kind !== "cancel" : kind === "transfer" || (kind === "moved" && !asking.includes(b));
     if (stays) setCardNote({ id: b.id, text });
     else setNotice(`${b.name} ${b.surname}: ${text}`);
   };
@@ -530,7 +543,7 @@ export default function Bookings({
           <PatientDot name={`${b.name} ${b.surname}`} />
           {b.name} {b.surname}
         </span>
-        <Pill tone="yellow">{b.status === "awaiting_payment" ? "In attesa di bonifico" : "Da confermare"}</Pill>
+        <Pill tone="yellow">{asking.includes(b) ? "Chiede un altro orario" : b.status === "awaiting_payment" ? "In attesa di bonifico" : "Da confermare"}</Pill>
       </p>
       <p className="text-sm text-stone-700 mb-2">
         <span className="inline-block first-letter:uppercase">{when(b.starts_at)}</span> · {modeLabel(b)}
@@ -566,6 +579,7 @@ export default function Bookings({
           {sharing(b).map((x) => `${x.name} ${x.surname}`).join(", ")}
         </p>
       )}
+      {moveRequest(b)}
       {actionsFor(b)}
       {(b.status === "pending" || b.status === "proposed") && transferBox(b)}
       {mail?.id === b.id && !detached && mailBox(b, mail)}
@@ -678,8 +692,49 @@ export default function Bookings({
     if (pending.includes(b)) return b.status === "proposed" ? proposedDueActions(b) : pendingActions(b);
     if (later.includes(b)) return proposedActions(b, false);
     if (awaiting.includes(b)) return awaitingActions(b);
+    if (main && asking.includes(b)) return null; // in «Da fare» basta la decisione sull'orario
     if (upcoming.includes(b)) return upcomingActions(b);
     return null; // svolta o chiusa: si può solo eliminare, dall'elenco delle sedute
+  }
+  // Il paziente ha chiesto un altro orario: finché non si decide vale quello attuale.
+  function moveRequest(b: Booking) {
+    const to = b.move_requested_to;
+    if (!to || !asking.includes(b)) return null;
+    const start = Date.parse(to);
+    const end = start + Date.parse(b.ends_at) - Date.parse(b.starts_at);
+    const passed = start <= now;
+    const busyWith = (rows ?? []).filter(
+      (x) => x.id !== b.id && ACTIVE.includes(x.status) && Date.parse(x.starts_at) < end && start < Date.parse(x.ends_at),
+    );
+    return (
+      <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm">
+        <p>
+          Chiede di spostare l'appuntamento a <strong className="font-medium">{when(to)}</strong>.
+        </p>
+        <p className="text-xs text-stone-600 mt-1">
+          {passed
+            ? "L'orario chiesto è già passato: proponi un altro orario o rifiuta."
+            : `Finché non accetti resta valido ${when(b.starts_at)}.`}
+        </p>
+        {!passed && busyWith.length > 0 && (
+          <p className="text-xs text-clay-800 mt-1 flex items-center gap-1">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Nel frattempo quell'orario è stato occupato da{" "}
+            {busyWith.map((x) => `${x.name} ${x.surname}`).join(", ")}. Se accetti, i due appuntamenti si sovrappongono.
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2 mt-3">
+          {!passed && (
+            <button className={primary} disabled={busy === b.id} onClick={() => prepareMove(b, to, busyWith.length > 0)}>
+              Accetta il nuovo orario
+            </button>
+          )}
+          <button className={secondary} disabled={busy === b.id} onClick={() => prepareMoveDeclined(b, to)}>
+            Rifiuta
+          </button>
+          {main && b.status !== "awaiting_payment" && moveButton(b, "Scegli un altro orario")}
+        </div>
+      </div>
+    );
   }
   function proposedDueActions(b: Booking) {
     return (

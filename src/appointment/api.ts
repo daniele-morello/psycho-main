@@ -7,12 +7,13 @@ export type Appointment = {
   hours: number; // fino a quante ore prima si può cambiare
   limit: string;
   can_change: boolean;
+  requested_to?: string | null; // nuovo orario chiesto, ancora da confermare
 };
 
 export type AppointmentApi = {
   get(): Promise<Appointment>;
   slots(): Promise<string[]>;
-  move(start: string): Promise<void>;
+  move(start: string): Promise<void>; // chiede il cambio: lo conferma la professionista
   cancel(): Promise<void>;
 };
 
@@ -43,7 +44,7 @@ export function liveApi(token: string): AppointmentApi {
 }
 
 // Dati inventati, solo in sviluppo: ?demo, ?demo=tardi, ?demo=annullato, ?demo=occupato,
-// ?demo=pagato, ?demo=bonifico, ?demo=errore.
+// ?demo=pagato, ?demo=bonifico, ?demo=chiesto, ?demo=errore.
 export function demoApi(kind: string): AppointmentApi {
   const HOUR = 3_600_000;
   const at = (days: number, hour: number) => {
@@ -52,7 +53,8 @@ export function demoApi(kind: string): AppointmentApi {
     d.setHours(hour, 0, 0, 0);
     return d.toISOString();
   };
-  let starts = kind === "tardi" ? at(1, 10) : at(6, 10);
+  const starts = kind === "tardi" ? at(1, 10) : at(6, 10);
+  let requested: string | null = kind === "chiesto" ? at(8, 16) : null;
   let status = kind === "annullato" ? "cancelled" : kind === "pagato" ? "paid" : kind === "bonifico" ? "awaiting_payment" : "confirmed";
   let taken = kind === "occupato";
   const wait = () => new Promise((r) => setTimeout(r, 400));
@@ -62,7 +64,7 @@ export function demoApi(kind: string): AppointmentApi {
       if (kind === "errore") throw new Error("not_found");
       const limit = Date.parse(starts) - 48 * HOUR;
       const active = ["confirmed", "paid", "awaiting_payment"].includes(status);
-      return { starts_at: starts, mode: "online", status, hours: 48, limit: new Date(limit).toISOString(), can_change: active && limit > Date.now() };
+      return { starts_at: starts, mode: "online", status, hours: 48, limit: new Date(limit).toISOString(), can_change: active && limit > Date.now(), requested_to: requested };
     },
     async slots() {
       await wait();
@@ -76,7 +78,7 @@ export function demoApi(kind: string): AppointmentApi {
         taken = false;
         throw new Error("slot_taken");
       }
-      starts = start;
+      requested = start;
     },
     async cancel() {
       await wait();

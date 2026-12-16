@@ -109,6 +109,7 @@ export type Booking = {
   bank_holder: string | null;
   bank_iban: string | null;
   bank_reason: string | null; // causale cambiata a mano; null = automatica
+  move_requested_to: string | null; // nuovo orario chiesto dal paziente, da accettare o rifiutare
 };
 
 // Nota organizzativa su un paziente, legata alla sua prima prenotazione.
@@ -173,9 +174,13 @@ export const isOverdue = (b: Booking, now = Date.now()) => {
   return limit !== null && Date.parse(limit) <= now;
 };
 
+// Il paziente ha chiesto un altro orario con «Modifica» nell'email.
+export const hasMoveRequest = (b: Booking, now: number) =>
+  !!b.move_requested_to && ["confirmed", "paid", "awaiting_payment"].includes(b.status) && Date.parse(b.starts_at) > now;
+
 // Aspetta una decisione: compare in «Da fare», in cima alla scheda Pazienti.
 export const isTodo = (b: Booking, now: number) =>
-  b.status === "pending" || b.status === "awaiting_payment" || isProposedDue(b, now);
+  b.status === "pending" || b.status === "awaiting_payment" || isProposedDue(b, now) || hasMoveRequest(b, now);
 // Occupa l'orario ma non è ancora confermata.
 export const isTentative = (s: BookingStatus) => s === "proposed" || s === "pending" || s === "awaiting_payment";
 
@@ -191,6 +196,7 @@ export function bookingTodo(list: Booking[], now = Date.now()) {
   return {
     pending: list.filter((b) => b.status === "pending").length,
     proposedDue: list.filter((b) => isProposedDue(b, now)).length,
+    moves: list.filter((b) => hasMoveRequest(b, now)).length,
     awaiting: list.filter((b) => b.status === "awaiting_payment").length,
     linkMissing: list.filter((b) => b.status === "awaiting_payment" && !b.link_sent_at).length,
     toPay: list.filter((b) => isToPay(b, now)).length,
@@ -220,7 +226,7 @@ export type CalendarData = {
 };
 
 const BOOKING_COLUMNS =
-  "id,ref,created_at,starts_at,ends_at,mode,status,name,surname,email,phone,confirm_deadline,payment_deadline,price_cents,pay_token,link_sent_at,paid_at,payment_method,first_booking_id,series_id,payment_waived,created_by_admin,bank_holder,bank_iban,bank_reason," +
+  "id,ref,created_at,starts_at,ends_at,mode,status,name,surname,email,phone,confirm_deadline,payment_deadline,price_cents,pay_token,link_sent_at,paid_at,payment_method,first_booking_id,series_id,payment_waived,created_by_admin,bank_holder,bank_iban,bank_reason,move_requested_to," +
   // Con il nome della colonna: Supabase rifiuta il nome del vincolo quando la
   // tabella è collegata a sé stessa (errore PGRST200).
   "first:first_booking_id(name,surname,email,phone)";
@@ -344,6 +350,8 @@ export type RequestsApi = {
     email?: string,
   ): Promise<{ code?: string }>;
   move(id: string, start: string, allowOverlap: boolean): Promise<{ code?: string }>;
+  // Rifiuta l'orario chiesto dal paziente (requested): l'appuntamento resta com'è.
+  declineMove(id: string, requested: string): Promise<{ code?: string }>;
   // ids: tutte le prime prenotazioni del paziente.
   updatePatient(ids: string[], data: PatientData): Promise<{ code?: string }>;
   createBooking(input: NewBooking): Promise<{ code?: string; id?: string }>;
@@ -615,6 +623,10 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       const { code } = await invokeManage(client, { action: "move", id, start, allow_overlap: allowOverlap });
       return { code };
     },
+    async declineMove(id, requested) {
+      const { data, error } = await client.rpc("decline_move_request", { p_id: id, p_requested: requested });
+      return error ? { code: "error" } : data === true ? {} : { code: "wrong_status" };
+    },
     async updatePatient(ids, data) {
       const { code } = await invokeManage(client, { action: "update_patient", patient_ids: ids, ...data });
       return { code };
@@ -796,6 +808,7 @@ export function demoApi(): RequestsApi {
     bank_holder: null,
     bank_iban: null,
     bank_reason: null,
+    move_requested_to: null,
     ...b,
   });
   const ACTIVE = ACTIVE_STATUSES;
@@ -827,6 +840,10 @@ export function demoApi(): RequestsApi {
     demoBooking({
       id: "b9", ref: "6D31F2", status: "confirmed", mode: "online", name: "Esempio", surname: "Otto", starts_at: at(-7, 10),
       first_booking_id: "b7",
+    }),
+    demoBooking({
+      id: "b10", ref: "8F44A0", status: "paid", mode: "online", name: "Esempio", surname: "Otto", starts_at: at(6, 12),
+      paid_at: at(-1, 11), payment_method: "bonifico", first_booking_id: "b7", move_requested_to: at(8, 16),
     }),
     demoBooking({
       id: "b6", ref: "07BD52", status: "proposed", mode: "in_presenza", name: "Esempio", surname: "Sette", starts_at: at(12, 9),
@@ -925,6 +942,12 @@ export function demoApi(): RequestsApi {
       ];
       return {};
     },
+    async declineMove(id, requested) {
+      const b = bookings.find((x) => x.id === id);
+      if (b?.move_requested_to !== requested) return { code: "wrong_status" };
+      bookings = bookings.map((x) => (x.id === id ? { ...x, move_requested_to: null } : x));
+      return {};
+    },
     async updatePatient(ids, data) {
       const mine = (x: Booking) => ids.includes(x.first_booking_id ?? x.id);
       if (!data.email && bookings.some((x) => mine(x) && x.mode === "online")) return { code: "email_required" };
@@ -971,7 +994,7 @@ export function demoApi(): RequestsApi {
       const s = Date.parse(start);
       if (!allowOverlap && overlaps(s, s + length, id)) return { code: "slot_taken" };
       bookings = bookings.map((x) =>
-        x.id === id ? { ...x, starts_at: new Date(s).toISOString(), ends_at: new Date(s + length).toISOString() } : x,
+        x.id === id ? { ...x, starts_at: new Date(s).toISOString(), ends_at: new Date(s + length).toISOString(), move_requested_to: null } : x,
       );
       return {};
     },

@@ -427,7 +427,7 @@ export function Shell({
     setTab(next);
     window.scrollTo(0, 0);
   };
-  const [todo, setTodo] = useState({ pending: 0, proposedDue: 0, linkMissing: 0, awaiting: 0, toPay: 0 });
+  const [todo, setTodo] = useState({ pending: 0, proposedDue: 0, moves: 0, linkMissing: 0, awaiting: 0, toPay: 0 });
   const [colorOf, setColorOf] = useState(() => patientColors([]));
   const [newRequests, setNewRequests] = useState(0);
   const [unread, setUnread] = useState(0);
@@ -481,7 +481,7 @@ export function Shell({
       id: "patients",
       label: "Pazienti",
       icon: UsersRound,
-      badge: todo.pending + todo.proposedDue + todo.linkMissing + todo.toPay,
+      badge: todo.pending + todo.proposedDue + todo.moves + todo.linkMissing + todo.toPay,
       hint: "cose da fare, comprese le sedute svolte da pagare",
     },
     { id: "messages", label: "Messaggi", icon: MailIcon, badge: newRequests + unread, hint: "da leggere, tra richieste dal sito ed email" },
@@ -498,6 +498,7 @@ export function Shell({
     "px-3 py-1.5 rounded-full text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 " +
     (active ? "bg-white text-sage-800" : "text-sage-100 hover:text-white");
   const todoText = [
+    todo.moves > 0 ? `${todo.moves} ${todo.moves === 1 ? "cambio di orario chiesto da un paziente" : "cambi di orario chiesti dai pazienti"}` : "",
     todo.pending > 0 ? `${todo.pending} ${todo.pending === 1 ? "prenotazione da confermare" : "prenotazioni da confermare"}` : "",
     todo.proposedDue > 0 ? `${todo.proposedDue} ${todo.proposedDue === 1 ? "seduta da confermare" : "sedute da confermare"}` : "",
     todo.linkMissing > 0

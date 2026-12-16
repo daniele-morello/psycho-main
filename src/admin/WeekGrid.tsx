@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type MouseEvent, type PointerEvent as Reac
 import { isTentative, type BookingStatus, type CalendarData } from "@/admin/api";
 import { addDays, dayStart, dayTint, hhmm, pad, rome, sameDay, toMin, TZ, WEEKDAYS, weekdayOf, ymdText, type YMD } from "@/admin/dates";
 import { patientStyle, usePatientColors } from "@/admin/patientColors";
-import PatientDot from "@/admin/PatientDot";
 import { zonedToUtc } from "../../supabase/functions/_shared/slots";
 import { closedHoliday } from "../../supabase/functions/_shared/holidays";
 
@@ -285,7 +284,6 @@ export default function WeekGrid({
                             style={{ ...patientStyle(colorOf(b.name), isTentative(b.status)), ...pos, ...lane(b, i, list) }}
                             title={`${b.name} · ${STATUS_TITLE[b.status] ?? ""}`}
                           >
-                            <PatientDot name={b.name} inside={isTentative(b.status) ? "tentative" : "solid"} />
                             {hhmm(rome(Date.parse(b.start)).minutes)} {b.name}
                           </button>
                         )

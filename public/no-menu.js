@@ -1,11 +1,22 @@
-// Niente menu del tasto destro né scorciatoia del sorgente (Ctrl+U, su Mac Cmd+Alt+U).
-// È un deterrente, non una protezione: il browser riceve comunque la pagina, quindi
-// nel codice non devono mai esserci segreti.
-// Il menu resta nei campi di testo (incolla) e sui link (copia email e telefono).
-document.addEventListener("contextmenu", function (e) {
-  var el = e.target instanceof Element ? e.target : null;
-  if (!el || !el.closest("a[href], input, textarea, select, [contenteditable]")) e.preventDefault();
-});
-document.addEventListener("keydown", function (e) {
-  if ((e.ctrlKey || e.metaKey) && e.code === "KeyU") e.preventDefault();
-});
+// Niente menu del tasto destro in nessun punto della pagina, né scorciatoie per il
+// sorgente e per «Esamina» (Ctrl+U, F12, Ctrl+Maiusc+I/J/C/K/E, su Mac Cmd+Alt+...).
+// È un deterrente, non una protezione: gli strumenti restano nel menu del browser e
+// la pagina arriva comunque al visitatore. Nel codice non devono mai esserci segreti.
+//
+// Con il dito resta la pressione prolungata: serve a incollare e a copiare i numeri,
+// e sul telefono non esiste «Esamina».
+(function () {
+  var touch = false;
+  window.addEventListener("pointerdown", function (e) {
+    touch = e.pointerType === "touch";
+  }, true);
+  window.addEventListener("contextmenu", function (e) {
+    if (!touch) e.preventDefault();
+  }, true);
+  window.addEventListener("keydown", function (e) {
+    var command = e.ctrlKey || e.metaKey;
+    var source = command && e.code === "KeyU";
+    var tools = command && (e.shiftKey || (e.metaKey && e.altKey)) && /^Key[IJCKE]$/.test(e.code);
+    if (e.code === "F12" || source || tools) e.preventDefault();
+  }, true);
+})();

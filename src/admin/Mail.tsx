@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ArrowLeft, BookUser, Loader2, Paperclip, PenLine, RefreshCw, Reply, Search, Send, Trash2, X } from "lucide-react";
-import type { MailAddress, MailCounts, MailFolder, MailMessage, MailPage, MailSummary, RequestsApi } from "@/admin/api";
+import type { ContactRequest, MailAddress, MailCounts, MailFolder, MailMessage, MailPage, MailSummary, RequestsApi } from "@/admin/api";
 import { hasRemoteImages, safeMailHtml } from "@/admin/mailHtml";
+import { countNotices, fullName, isNotice, STATUS_BADGE, STATUS_LABEL, useRequests } from "@/admin/inbox";
 import { mailErrorOr, sentNotice, SIGNATURE } from "@/admin/messages";
 import { buildPatients, type Patient } from "@/admin/patientList";
+import { ExpiredRequests, RequestDetail } from "@/admin/Requests";
 
-// Casella info@jerardaceglia.it. I messaggi restano su Aruba: qui si leggono al
-// momento e non si salva nulla, né nel database né nel browser.
+// Scheda Messaggi: in un solo elenco le richieste dal sito e la posta di
+// info@jerardaceglia.it. Le email restano su Aruba: qui si leggono al momento e
+// non si salva nulla, né nel database né nel browser.
 
 const FOLDERS: { id: MailFolder; label: string }[] = [
   { id: "inbox", label: "In arrivo" },
@@ -15,6 +18,8 @@ const FOLDERS: { id: MailFolder; label: string }[] = [
   { id: "junk", label: "Spam" },
   { id: "trash", label: "Cestino" },
 ];
+type View = "all" | "site" | "mail" | "closed";
+type Item = { date: string; r: ContactRequest; m?: undefined } | { date: string; m: MailSummary; r?: undefined };
 const STUDIO = "info@jerardaceglia.it";
 // Copia di un'email scritta dallo studio, finita tra quelle in arrivo.
 const isOwnCopy = (m: MailSummary) => m.from?.address.toLowerCase() === STUDIO && !m.to.some((a) => a.address.toLowerCase() === STUDIO);
@@ -42,7 +47,24 @@ const secondary =
 
 const danger = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm bg-red-700 text-white hover:bg-red-800 disabled:opacity-60";
 
-export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n: number) => void }) {
+export default function Mail({
+  api,
+  newCount,
+  onRequests,
+  onUnread,
+}: {
+  api: RequestsApi;
+  newCount: number; // richieste nuove
+  onRequests: () => void; // una richiesta è cambiata
+  onUnread: (n: number) => void;
+}) {
+  const requests = useRequests(api, newCount, onRequests);
+  const [view, setView] = useState<View>("all"); // filtro della posta in arrivo
+  const [requestId, setRequestId] = useState<string | null>(null);
+  // Risposte alle richieste non ancora inviate. Restano solo nella memoria della pagina.
+  const [replies, setReplies] = useState<Record<string, string>>({});
+  const [mailChange, setMailChange] = useState(0);
+  const notices = useRef({ total: 0, unseen: 0 }); // avvisi automatici, tolti dai conteggi
   const [folder, setFolder] = useState<MailFolder>("inbox");
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
@@ -51,6 +73,7 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [openUid, setOpenUid] = useState<number | null>(null);
+  const [openIn, setOpenIn] = useState<MailFolder>("inbox"); // cartella del messaggio aperto
   const [message, setMessage] = useState<MailMessage | null>(null);
   const [working, setWorking] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -61,8 +84,12 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
 
   const showCounts = useCallback(
     (c: MailCounts) => {
-      setCounts(c);
-      onUnread(c.inbox.unseen);
+      const inbox = {
+        total: Math.max(0, c.inbox.total - notices.current.total),
+        unseen: Math.max(0, c.inbox.unseen - notices.current.unseen),
+      };
+      setCounts({ ...c, inbox });
+      onUnread(inbox.unseen);
     },
     [onUnread],
   );
@@ -72,7 +99,11 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
       setLoading(true);
       setError("");
       try {
-        const next = await api.mailList(folder, offset, query);
+        const [next, found] = await Promise.all([
+          api.mailList(folder, offset, query),
+          folder === "inbox" && !offset && !query ? countNotices(api).catch(() => null) : null,
+        ]);
+        if (found) notices.current = found;
         if (turn !== latest.current) return;
         showCounts(next.counts);
         setPage((old) => {
@@ -102,24 +133,26 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
   };
   const changeFolder = (f: MailFolder) => {
     close();
+    setRequestId(null);
     setNotice("");
     setFolder(f);
   };
   const patch = (uid: number, change: Partial<MailSummary>) =>
     setPage((p) => p && { ...p, messages: p.messages.map((m) => (m.uid === uid ? { ...m, ...change } : m)) });
 
-  const open = async (m: MailSummary) => {
+  const open = async (m: MailSummary, from: MailFolder) => {
     const turn = ++opening.current;
     setOpenUid(m.uid);
+    setOpenIn(from);
     setMessage(null);
     setAsk(null);
     setNotice("");
     setError("");
     try {
-      const read = await api.mailRead(folder, m.uid);
+      const read = await api.mailRead(from, m.uid);
       if (turn !== opening.current) return;
       setMessage(read);
-      patch(m.uid, { seen: true });
+      if (from === folder) patch(m.uid, { seen: true });
       if (!m.seen) api.mailCounts().then(showCounts, () => undefined);
     } catch (e) {
       if (turn !== opening.current) return;
@@ -136,6 +169,7 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
       await run();
       close();
       setNotice(text);
+      setMailChange((n) => n + 1);
       await load();
     } catch (e) {
       setError(readError(e));
@@ -148,7 +182,7 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
     setWorking(true);
     setError("");
     try {
-      const url = URL.createObjectURL(await api.mailAttachment(folder, uid, file.part));
+      const url = URL.createObjectURL(await api.mailAttachment(openIn, uid, file.part));
       const a = document.createElement("a");
       a.href = url;
       a.download = file.name;
@@ -168,14 +202,41 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
     window.scrollTo(0, 0);
   };
   const reply = (m: MailMessage) => {
-    const to = folder === "sent" ? m.to : m.replyTo.length ? m.replyTo : m.from ? [m.from] : [];
+    const to = openIn === "sent" ? m.to : m.replyTo.length ? m.replyTo : m.from ? [m.from] : [];
     write({
       to: to.map((a) => a.address).join(", "),
       subject: /^\s*re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`.trim(),
       text: `\n\n${SIGNATURE}`,
-      reply: { folder, uid: m.uid },
+      reply: { folder: openIn, uid: m.uid },
     });
   };
+
+  const rows = requests.rows ?? [];
+  const request = rows.find((r) => r.id === requestId) ?? null;
+  const openRequests = rows.filter((r) => r.status !== "closed");
+  const closedRequests = rows.filter((r) => r.status === "closed");
+  const newOnes = openRequests.filter((r) => r.status === "new").length;
+  const q = query.toLowerCase();
+  const inInbox = folder === "inbox";
+  const withMail = !inInbox || view === "all" || view === "mail";
+  // Un solo elenco, dal più recente. Se le richieste non si leggono, gli avvisi restano visibili.
+  const items: Item[] = [
+    ...(inInbox && view !== "mail" ? (view === "closed" ? closedRequests : openRequests) : [])
+      .filter((r) => !q || `${fullName(r)} ${r.email} ${r.phone ?? ""}`.toLowerCase().includes(q))
+      .map((r) => ({ date: r.created_at, r })),
+    ...(withMail ? page?.messages ?? [] : [])
+      .filter((m) => !inInbox || !requests.rows || !isNotice(m))
+      .map((m) => ({ date: m.date, m })),
+  ].sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+  const views: { id: View; label: string }[] = [
+    { id: "all", label: "Tutto" },
+    { id: "site", label: `Richieste dal sito (${openRequests.length})` },
+    { id: "mail", label: "Email" },
+    { id: "closed", label: `Richieste chiuse (${closedRequests.length})` },
+  ];
+  const total = (f: MailFolder) => (counts ? counts[f].total : 0) + (f === "inbox" ? openRequests.length : 0);
+  const unseen = (f: MailFolder) => (f === "inbox" ? (counts?.inbox.unseen ?? 0) + newOnes : f === "junk" ? counts?.junk.unseen ?? 0 : 0);
+  const waiting = (withMail && loading && !page) || (inInbox && view !== "mail" && !requests.rows && !requests.error);
 
   return (
     <main className="max-w-6xl mx-auto px-4 py-6 space-y-4">
@@ -190,20 +251,27 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
             >
               {f.label}
               {counts && (
-                <span className={"ml-1.5 text-xs " + (folder === f.id ? "text-sage-100" : "text-stone-500")} title={`${counts[f.id].total} messaggi`}>
-                  {counts[f.id].total}
+                <span className={"ml-1.5 text-xs " + (folder === f.id ? "text-sage-100" : "text-stone-500")} title={`${total(f.id)} messaggi`}>
+                  {total(f.id)}
                 </span>
               )}
-              {counts && (f.id === "inbox" || f.id === "junk") && counts[f.id].unseen > 0 && (
-                <span className="ml-1.5 inline-block min-w-5 px-1.5 rounded-full bg-clay-500 text-white text-xs leading-5 text-center" title={`${counts[f.id].unseen} da leggere`}>
-                  {counts[f.id].unseen}
+              {unseen(f.id) > 0 && (
+                <span className="ml-1.5 inline-block min-w-5 px-1.5 rounded-full bg-clay-500 text-white text-xs leading-5 text-center" title={`${unseen(f.id)} da leggere`}>
+                  {unseen(f.id)}
                   <span className="sr-only"> da leggere</span>
                 </span>
               )}
             </button>
           ))}
         </div>
-        <button onClick={() => void load()} disabled={loading} className="p-2 text-stone-600 hover:text-stone-900" aria-label="Aggiorna" title="Aggiorna">
+        <button
+          onClick={() => {
+            void load();
+            void requests.load();
+            setMailChange((n) => n + 1);
+            onRequests();
+          }}
+          disabled={loading} className="p-2 text-stone-600 hover:text-stone-900" aria-label="Aggiorna" title="Aggiorna">
           <RefreshCw className={"w-4 h-4 " + (loading ? "animate-spin" : "")} />
         </button>
         <button
@@ -214,10 +282,17 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
         </button>
       </div>
 
-      {error && (
-        <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
-          {error}
+      {[error, requests.error].filter(Boolean).map((text) => (
+        <p key={text} role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
+          {text}
         </p>
+      ))}
+      {requests.expired > 0 && (
+        <ExpiredRequests
+          count={requests.expired}
+          busy={requests.busy}
+          onPurge={() => void requests.run(() => api.deleteExpired(), "Le richieste scadute non sono state eliminate.")}
+        />
       )}
       {notice && (
         <p role="status" className="text-sm text-sage-800 bg-sage-50 border border-sage-200 rounded-lg px-4 py-3">
@@ -235,18 +310,20 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
             if (draft.reply?.folder === folder) patch(draft.reply.uid, { answered: true });
             setDraft(null);
             setNotice(text);
+            setMailChange((n) => n + 1);
             if (folder === "sent") void load();
             else api.mailCounts().then(showCounts, () => undefined);
           }}
         />
       )}
 
-      <div className="grid md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4 items-start">
-        <section aria-label="Messaggi" className={"space-y-3 " + (openUid !== null ? "hidden md:block" : "")}>
+      <div className="grid grid-cols-[minmax(0,1fr)] md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4 items-start">
+        <section aria-label="Messaggi" className={"space-y-3 " + (openUid !== null || request ? "hidden md:block" : "")}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
               close();
+              setRequestId(null);
               setQuery(typed.trim());
             }}
             className="relative"
@@ -266,7 +343,24 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
               className="w-full rounded-lg border border-stone-300 pl-9 pr-3 py-2 bg-white text-sm"
             />
           </form>
-          {folder === "inbox" && page?.messages.some(isOwnCopy) && (
+          {inInbox && (
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filtra i messaggi in arrivo">
+              {views.map((v) => (
+                <button
+                  key={v.id}
+                  onClick={() => setView(v.id)}
+                  aria-pressed={view === v.id}
+                  className={
+                    "px-2.5 py-1 rounded-full text-xs border " +
+                    (view === v.id ? "bg-sage-100 border-sage-300 text-sage-900" : "bg-white border-stone-300 hover:border-sage-400")
+                  }
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {inInbox && page?.messages.some(isOwnCopy) && (
             <div className="text-sm bg-sage-50 border border-sage-200 rounded-lg px-3 py-2 flex flex-wrap items-center gap-2">
               <span>Qui ci sono copie di email che hai inviato tu.</span>
               <button className={secondary} disabled={working} onClick={() => void act(() => api.mailTidy(), "Copie spostate tra le inviate.")}>
@@ -296,56 +390,109 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
               )}
             </div>
           )}
-          {!page ? (
-            loading && (
-              <div className="flex justify-center py-16">
-                <Loader2 className="w-6 h-6 animate-spin text-sage-600" />
-              </div>
-            )
-          ) : page.messages.length === 0 ? (
-            <p className="text-sm text-stone-500">{query ? "Nessun messaggio trovato." : "Nessun messaggio in questa cartella."}</p>
-          ) : (
+          {items.length > 0 && (
             <ul className="bg-white rounded-xl border border-stone-200 divide-y divide-stone-100 overflow-hidden">
-              {page.messages.map((m) => (
-                <li key={m.uid}>
-                  <button
-                    onClick={() => void open(m)}
-                    aria-current={openUid === m.uid || undefined}
-                    className={"w-full text-left px-4 py-3 hover:bg-stone-50 " + (openUid === m.uid ? "bg-sage-50" : "")}
-                  >
-                    <span className="flex items-baseline justify-between gap-2">
-                      <span className={"truncate " + (m.seen ? "" : "font-semibold")}>
-                        {!m.seen && <span className="inline-block w-2 h-2 mr-2 rounded-full bg-clay-500 align-middle" />}
-                        {folder === "sent" ? `A ${m.to.map(who).join(", ")}` : who(m.from)}
+              {items.map(({ r, m }) => {
+                const active = r ? requestId === r.id : openUid === m.uid && openIn === folder;
+                const fresh = r ? r.status === "new" : !m.seen;
+                return (
+                  <li key={r ? r.id : m.uid}>
+                    <button
+                      onClick={() => {
+                        if (r) {
+                          close();
+                          setNotice("");
+                          setRequestId(r.id);
+                        } else {
+                          setRequestId(null);
+                          void open(m, folder);
+                        }
+                      }}
+                      aria-current={active || undefined}
+                      className={"w-full text-left px-4 py-3 hover:bg-stone-50 " + (active ? "bg-sage-50" : "")}
+                    >
+                      <span className="flex items-baseline justify-between gap-2">
+                        <span className={"truncate " + (fresh ? "font-semibold" : "")}>
+                          {fresh && <span className="inline-block w-2 h-2 mr-2 rounded-full bg-clay-500 align-middle" />}
+                          {r ? fullName(r) : folder === "sent" ? `A ${m.to.map(who).join(", ")}` : who(m.from)}
+                        </span>
+                        <span className="text-xs text-stone-500 whitespace-nowrap">{dateFmt.format(new Date(r ? r.created_at : m.date))}</span>
                       </span>
-                      <span className="text-xs text-stone-500 whitespace-nowrap">{dateFmt.format(new Date(m.date))}</span>
-                    </span>
-                    <span className={"flex items-center gap-1.5 text-sm " + (m.seen ? "text-stone-600" : "font-medium")}>
-                      {m.answered && <Reply className="w-3.5 h-3.5 shrink-0 text-sage-700" aria-label="Hai risposto" />}
-                      <span className="truncate">{m.subject || "(senza oggetto)"}</span>
-                      {m.files > 0 && <Paperclip className="w-3.5 h-3.5 shrink-0 text-stone-500" aria-label="Con allegati" />}
-                    </span>
-                  </button>
-                </li>
-              ))}
+                      <span className={"flex items-center gap-1.5 text-sm " + (fresh ? "font-medium" : "text-stone-600")}>
+                        {m?.answered && <Reply className="w-3.5 h-3.5 shrink-0 text-sage-700" aria-label="Hai risposto" />}
+                        <span className="truncate">
+                          {r ? [r.service, r.consultation_mode].filter(Boolean).join(" · ") || "Richiesta di contatto" : m.subject || "(senza oggetto)"}
+                        </span>
+                        {!!m?.files && <Paperclip className="w-3.5 h-3.5 shrink-0 text-stone-500" aria-label="Con allegati" />}
+                        {inInbox && (
+                          <span
+                            className={
+                              "ml-auto text-xs font-normal rounded-full px-2 py-0.5 whitespace-nowrap " +
+                              (r ? STATUS_BADGE[r.status] : "bg-stone-100 text-stone-600")
+                            }
+                          >
+                            {r ? `Dal sito · ${STATUS_LABEL[r.status].toLowerCase()}` : "Email"}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
-          {page && page.messages.length < page.total && (
+          {waiting ? (
+            <div className="flex justify-center py-8">
+              <Loader2 className="w-6 h-6 animate-spin text-sage-600" />
+            </div>
+          ) : (
+            items.length === 0 &&
+            (page || !withMail) && (
+              <p className="text-sm text-stone-500">{query ? "Nessun messaggio trovato." : "Nessun messaggio qui."}</p>
+            )
+          )}
+          {withMail && page && page.messages.length < page.total && (
             <button onClick={() => void load(page.messages.length)} disabled={loading} className={secondary}>
               {loading && <Loader2 className="w-4 h-4 animate-spin" />} Mostra altri
             </button>
           )}
         </section>
 
-        <section aria-label="Messaggio aperto" className={openUid === null ? "hidden md:block" : ""}>
+        <section aria-label="Messaggio aperto" className={openUid === null && !request ? "hidden md:block" : ""}>
+          {/* Resta aperta sotto all'email scelta tra quelle scambiate, per tornarci. */}
+          {request && (
+            <div hidden={openUid !== null}>
+              <RequestDetail
+                key={request.id}
+                api={api}
+                request={request}
+                busy={requests.busy}
+                run={requests.run}
+                draft={replies[request.id]}
+                onDraft={(text) =>
+                  setReplies((all) => {
+                    const next = { ...all };
+                    if (text === null) delete next[request.id];
+                    else next[request.id] = text;
+                    return next;
+                  })
+                }
+                refresh={mailChange}
+                onBack={() => setRequestId(null)}
+                onOpenMail={(from, m) => void open(m, from)}
+              />
+            </div>
+          )}
           {openUid === null ? (
+            !request && (
             <p className="text-sm text-stone-500 bg-white rounded-xl border border-dashed border-stone-300 px-4 py-16 text-center">
               Scegli un messaggio per leggerlo.
             </p>
+            )
           ) : (
             <article className="bg-white rounded-xl border border-stone-200 p-4 sm:p-6">
-              <button onClick={close} className="md:hidden flex items-center gap-1 text-sm text-stone-500 mb-4">
-                <ArrowLeft className="w-4 h-4" /> Elenco
+              <button onClick={close} className={(request ? "" : "md:hidden ") + "flex items-center gap-1 text-sm text-stone-500 mb-4"}>
+                <ArrowLeft className="w-4 h-4" /> {request ? "Torna alla richiesta" : "Elenco"}
               </button>
               {!message ? (
                 <div className="flex justify-center py-16">
@@ -367,41 +514,41 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
                   <p className="text-xs text-stone-500 mt-1 first-letter:uppercase">{fullFmt.format(new Date(message.date))}</p>
                   <div className="flex flex-wrap gap-2 my-4">
                     <button className={secondary} onClick={() => reply(message)}>
-                      <Reply className="w-4 h-4" /> {folder === "sent" ? "Scrivi ancora" : "Rispondi"}
+                      <Reply className="w-4 h-4" /> {openIn === "sent" ? "Scrivi ancora" : "Rispondi"}
                     </button>
-                    {folder !== "sent" && (
+                    {openIn !== "sent" && (
                       <button
                         className={secondary}
                         disabled={working}
-                        onClick={() => void act(() => api.mailSeen(folder, message.uid, false), "Messaggio segnato come da leggere.")}
+                        onClick={() => void act(() => api.mailSeen(openIn, message.uid, false), "Messaggio segnato come da leggere.")}
                       >
                         Segna da leggere
                       </button>
                     )}
-                    {(folder === "trash" || folder === "junk") && (
+                    {(openIn === "trash" || openIn === "junk") && (
                       <button
                         className={secondary}
                         disabled={working}
-                        onClick={() => void act(() => api.mailMove(folder, message.uid, "inbox"), "Messaggio spostato in arrivo.")}
+                        onClick={() => void act(() => api.mailMove(openIn, message.uid, "inbox"), "Messaggio spostato in arrivo.")}
                       >
                         Sposta in arrivo
                       </button>
                     )}
-                    {folder !== "trash" && (
+                    {openIn !== "trash" && (
                       <button
                         className={secondary}
                         disabled={working}
-                        onClick={() => void act(() => api.mailMove(folder, message.uid, "trash"), "Messaggio spostato nel cestino.")}
+                        onClick={() => void act(() => api.mailMove(openIn, message.uid, "trash"), "Messaggio spostato nel cestino.")}
                       >
                         <Trash2 className="w-4 h-4" /> Nel cestino
                       </button>
                     )}
-                    {folder === "trash" && ask !== "one" && (
+                    {openIn === "trash" && ask !== "one" && (
                       <button className={secondary} disabled={working} onClick={() => setAsk("one")}>
                         <Trash2 className="w-4 h-4" /> Elimina per sempre
                       </button>
                     )}
-                    {folder === "trash" && ask === "one" && (
+                    {openIn === "trash" && ask === "one" && (
                       <span className="flex flex-wrap items-center gap-2 text-sm">
                         Eliminare per sempre? Non si può annullare.
                         <button className={danger} disabled={working} onClick={() => void act(() => api.mailDelete(message.uid), "Messaggio eliminato per sempre.")}>

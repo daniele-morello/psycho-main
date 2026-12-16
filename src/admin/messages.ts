@@ -127,7 +127,7 @@ export const requestMail = (name: string): Message => ({
 });
 
 export const sentNotice = (to: string, saved: boolean) =>
-  `Email inviata a ${to}. ${saved ? "La trovi in Posta, tra le inviate." : "La copia tra le inviate però non è stata salvata."}`;
+  `Email inviata a ${to}. ${saved ? "La trovi in Messaggi, tra le inviate." : "La copia tra le inviate però non è stata salvata."}`;
 
 const MAIL_ERRORS: Record<string, string> = {
   mail_not_configured: "Email non inviata: l'invio dall'area riservata non è ancora configurato su Supabase.",

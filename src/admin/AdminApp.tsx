@@ -12,13 +12,12 @@ import {
   LockKeyhole,
   LogOut,
   Mail as MailIcon,
-  MessageSquareText,
   Settings as SettingsIcon,
   ShieldCheck,
   UsersRound,
   type LucideIcon,
 } from "lucide-react";
-import Requests from "@/admin/Requests";
+import { unreadMail } from "@/admin/inbox";
 import Settings from "@/admin/Settings";
 import Blocks from "@/admin/Blocks";
 import Availability from "@/admin/Availability";
@@ -418,7 +417,7 @@ export function Shell({
   api: RequestsApi;
   demo?: boolean;
 }) {
-  type Tab = "calendar" | "patients" | "requests" | "mail" | "settings";
+  type Tab = "calendar" | "patients" | "messages" | "settings";
   type Section = "hours" | "blocks" | "availability" | "payment" | "admins";
   const [tab, setTab] = useState<Tab>("calendar");
   const [section, setSection] = useState<Section>("hours");
@@ -435,7 +434,7 @@ export function Shell({
 
   // La posta si controlla all'apertura e dalla sua scheda, non ogni due minuti.
   useEffect(() => {
-    api.mailCounts().then((c) => setUnread(c.inbox.unseen), () => undefined); // l'errore si vede nella scheda
+    unreadMail(api).then(setUnread, () => undefined); // l'errore si vede nella scheda
   }, [api]);
 
   // Promemoria sempre visibile: prenotazioni e sedute da confermare, link non inviati.
@@ -454,7 +453,7 @@ export function Shell({
     try {
       setNewRequests(await api.countNew());
     } catch {
-      /* il tab Richieste mostra l'errore */
+      /* la scheda Messaggi mostra l'errore */
     }
   }, [api]);
 
@@ -485,8 +484,7 @@ export function Shell({
       badge: todo.pending + todo.proposedDue + todo.linkMissing + todo.toPay,
       hint: "cose da fare, comprese le sedute svolte da pagare",
     },
-    { id: "requests", label: "Richieste", icon: MessageSquareText, badge: newRequests, hint: "nuove" },
-    { id: "mail", label: "Posta", icon: MailIcon, badge: unread, hint: "da leggere" },
+    { id: "messages", label: "Messaggi", icon: MailIcon, badge: newRequests + unread, hint: "da leggere, tra richieste dal sito ed email" },
     { id: "settings", label: "Impostazioni", icon: SettingsIcon },
   ];
   const sections: { id: Section; label: string; icon: LucideIcon }[] = [
@@ -560,10 +558,8 @@ export function Shell({
         />
       ) : tab === "patients" ? (
         <Patients api={api} focus={focus} onChange={() => void refreshTodo()} />
-      ) : tab === "requests" ? (
-        <Requests api={api} newCount={newRequests} onChange={() => void refreshRequests()} />
-      ) : tab === "mail" ? (
-        <Mail api={api} onUnread={setUnread} />
+      ) : tab === "messages" ? (
+        <Mail api={api} newCount={newRequests} onRequests={() => void refreshRequests()} onUnread={setUnread} />
       ) : (
         <>
           <nav className="max-w-3xl mx-auto px-4 pt-6 flex flex-wrap gap-2" aria-label="Impostazioni">

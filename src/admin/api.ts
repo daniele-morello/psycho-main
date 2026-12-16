@@ -232,7 +232,7 @@ const calendarBooking = (b: Pick<Booking, "id" | "name" | "surname" | "starts_at
 export type MailTarget = { id: string } | { booking_id: string };
 export type MailContent = { subject: string; text: string };
 
-// Casella dello studio (scheda «Posta»): letta al momento da Aruba, mai salvata.
+// Casella dello studio (scheda «Messaggi»): letta al momento da Aruba, mai salvata.
 export type MailFolder = "inbox" | "sent" | "junk" | "trash";
 export type MailAddress = { name: string; address: string };
 export type MailSummary = {
@@ -638,6 +638,8 @@ export function demoApi(): RequestsApi {
     demoMail(4, 60, { to: [{ name: "", address: "esempio.sette@example.com" }], subject: "Conferma della seduta", text: "Copia di un'email inviata." }),
     demoMail(5, 70, { folder: "trash", from: { name: "Pubblicità", address: "promo@example.com" }, subject: "Offerta di esempio", text: "Prova." }),
     demoMail(6, 80, { folder: "trash", from: { name: "Pubblicità", address: "promo@example.com" }, subject: "Altra offerta", text: "Prova." }),
+    demoMail(7, 2, { subject: "Nuova richiesta di contatto", seen: false, text: "Nuova richiesta di contatto da Esempio Uno." }),
+    demoMail(8, 1, { from: { name: "Esempio Uno", address: "esempio.uno@example.com" }, subject: "Dimenticavo", text: "Va bene anche il mercoledì." }),
   );
   const isCopy = (m: DemoMail) => m.folder === "inbox" && m.from?.address === studio.address && !m.to.some((a) => a.address === studio.address);
   const mailCounts = () =>
@@ -1005,8 +1007,10 @@ export function demoApi(): RequestsApi {
     async list() {
       return rows.map((r) => ({ ...r }));
     },
-    async sendMail() {
+    async sendMail(target, mail) {
       await new Promise((r) => setTimeout(r, 600));
+      const to = "id" in target ? rows.find((r) => r.id === target.id)?.email : undefined;
+      if (to) mails = [...mails, demoMail(Math.max(...mails.map((m) => m.uid)) + 1, 0, { folder: "sent", to: [{ name: "", address: to }], ...mail })];
       return { saved: true };
     },
     async mailCounts() {

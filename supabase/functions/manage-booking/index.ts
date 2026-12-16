@@ -14,7 +14,8 @@ import { corsHeaders, json, readJson } from "../_shared/http.ts";
 //                 transfer=false -> confirmed (anche da awaiting_payment)
 //                 transfer=true  -> awaiting_payment, si chiede il bonifico
 //   mark_paid     awaiting_payment -> paid: bonifico ricevuto, appuntamento confermato
-//                 confirmed -> paid: seduta pagata in altro modo (dalla scheda Pazienti)
+//                 confirmed -> paid: dalla scheda Pazienti, con modalità (payment_method) e
+//                 giorno del pagamento (paid_on). Senza, vale oggi
 //   mark_unpaid   paid -> confirmed: corregge una seduta segnata pagata per errore
 //   decline       pending -> declined
 //   cancel        proposed / confirmed / awaiting_payment / paid -> cancelled
@@ -74,6 +75,19 @@ type Row = BookingRow & {
   confirm_deadline: string | null;
   payment_deadline: string | null;
 };
+
+const PAYMENT_METHODS = ["bonifico", "contanti"];
+
+// Giorno del pagamento ("AAAA-MM-GG", ora italiana): non nel futuro né oltre cinque anni
+// fa. Si salva a mezzogiorno, così resta lo stesso giorno. null = non valido.
+function paidOn(value: unknown, now: number): string | null {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const t = Date.parse(`${value}T12:00:00Z`);
+  if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== value) return null;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome" }).format(new Date(now));
+  if (value > today || t < now - 5 * 366 * DAY) return null;
+  return new Date(t).toISOString();
+}
 
 const isoOrNull = (v: unknown) => {
   if (typeof v !== "string") return null;
@@ -391,9 +405,15 @@ Deno.serve(async (request: Request) => {
     if (booking.status !== "awaiting_payment" && booking.status !== "confirmed") {
       return json(request, METHODS, 409, { code: "wrong_status" });
     }
+    // Senza modalità: un bonifico atteso è un bonifico, altrimenti non si sa.
+    const method = body?.payment_method ?? (booking.status === "awaiting_payment" ? "bonifico" : null);
+    const paidAt = body?.paid_on === undefined ? new Date(now).toISOString() : paidOn(body.paid_on, now);
+    if ((method !== null && !PAYMENT_METHODS.includes(method as string)) || !paidAt) {
+      return json(request, METHODS, 400, { code: "invalid" });
+    }
     const { error } = await supabase
       .from("bookings")
-      .update({ status: "paid", paid_at: new Date(now).toISOString() })
+      .update({ status: "paid", paid_at: paidAt, payment_method: method })
       .eq("id", id)
       .eq("status", booking.status);
     if (error) return json(request, METHODS, 503, { code: "unavailable" });
@@ -403,7 +423,7 @@ Deno.serve(async (request: Request) => {
     if (booking.status !== "paid") return json(request, METHODS, 409, { code: "wrong_status" });
     const { error } = await supabase
       .from("bookings")
-      .update({ status: "confirmed", paid_at: null })
+      .update({ status: "confirmed", paid_at: null, payment_method: null })
       .eq("id", id)
       .eq("status", "paid");
     if (error) return json(request, METHODS, 503, { code: "unavailable" });

@@ -76,6 +76,9 @@ export type BookingStatus =
   | "cancelled"
   | "expired";
 
+export type PaymentMethod = "bonifico" | "contanti";
+export type PaymentInfo = { method: PaymentMethod; on: string }; // on: "AAAA-MM-GG"
+
 export type Booking = {
   id: string;
   ref: string;
@@ -94,6 +97,7 @@ export type Booking = {
   pay_token: string | null;
   link_sent_at: string | null;
   paid_at: string | null;
+  payment_method: PaymentMethod | null; // null = non pagata o non indicata
   // Sedute successive: id della prima prenotazione (da cui vengono nome e
   // contatti) e serie di appartenenza. null per la prima prenotazione.
   first_booking_id: string | null;
@@ -164,10 +168,10 @@ export const isOverdue = (b: Booking, now = Date.now()) => {
   return limit !== null && Date.parse(limit) <= now;
 };
 
-// Occupa l'orario ma non è ancora confermata.
 // Aspetta una decisione: compare in «Da fare», in cima alla scheda Pazienti.
 export const isTodo = (b: Booking, now: number) =>
   b.status === "pending" || b.status === "awaiting_payment" || isProposedDue(b, now);
+// Occupa l'orario ma non è ancora confermata.
 export const isTentative = (s: BookingStatus) => s === "proposed" || s === "pending" || s === "awaiting_payment";
 
 const isHeld = (b: Booking) => b.status === "confirmed" || b.status === "paid";
@@ -211,7 +215,7 @@ export type CalendarData = {
 };
 
 const BOOKING_COLUMNS =
-  "id,ref,created_at,starts_at,ends_at,mode,status,name,surname,email,phone,confirm_deadline,payment_deadline,price_cents,pay_token,link_sent_at,paid_at,first_booking_id,series_id,payment_waived,created_by_admin,bank_holder,bank_iban,bank_reason," +
+  "id,ref,created_at,starts_at,ends_at,mode,status,name,surname,email,phone,confirm_deadline,payment_deadline,price_cents,pay_token,link_sent_at,paid_at,payment_method,first_booking_id,series_id,payment_waived,created_by_admin,bank_holder,bank_iban,bank_reason," +
   // Con il nome della colonna: Supabase rifiuta il nome del vincolo quando la
   // tabella è collegata a sé stessa (errore PGRST200).
   "first:first_booking_id(name,surname,email,phone)";
@@ -321,6 +325,7 @@ export type RequestsApi = {
     id: string,
     transfer?: boolean,
     details?: TransferDetails,
+    paid?: PaymentInfo, // solo per "mark_paid"
   ): Promise<{ code?: string }>;
   calendar(from: string, to: string): Promise<CalendarData>;
   bookingsBetween(from: string, to: string): Promise<CalendarBooking[]>;
@@ -579,8 +584,10 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       const { code } = await invokeManage(client, { action: "expire" });
       return code ? list : read();
     },
-    async manageBooking(action, id, transfer, details) {
-      const { code } = await invokeManage(client, { action, id, transfer, transfer_details: details });
+    async manageBooking(action, id, transfer, details, paid) {
+      const { code } = await invokeManage(client, {
+        action, id, transfer, transfer_details: details, payment_method: paid?.method, paid_on: paid?.on,
+      });
       return { code };
     },
     async calendar(from, to) {
@@ -748,6 +755,7 @@ export function demoApi(): RequestsApi {
     pay_token: null,
     link_sent_at: null,
     paid_at: null,
+    payment_method: null,
     first_booking_id: null,
     series_id: null,
     payment_waived: false,
@@ -777,7 +785,7 @@ export function demoApi(): RequestsApi {
     // Paziente con sedute già svolte, per la scheda Pazienti.
     demoBooking({
       id: "b7", ref: "4B19D0", status: "paid", mode: "in_presenza", name: "Esempio", surname: "Otto", starts_at: at(-21, 10),
-      paid_at: at(-21, 11), created_by_admin: true,
+      paid_at: at(-21, 11), payment_method: "bonifico", created_by_admin: true,
     }),
     demoBooking({
       id: "b8", ref: "5C20E1", status: "paid", mode: "in_presenza", name: "Esempio", surname: "Otto", starts_at: at(-14, 10),
@@ -919,7 +927,7 @@ export function demoApi(): RequestsApi {
       );
       return {};
     },
-    async manageBooking(action, id, transfer, details) {
+    async manageBooking(action, id, transfer, details, paid) {
       const b = bookings.find((x) => x.id === id);
       if (!b) return { code: "not_found" };
       if (action === "delete") {
@@ -937,9 +945,13 @@ export function demoApi(): RequestsApi {
       const patch: Partial<Booking> =
         action === "mark_paid"
           ? b.status === "awaiting_payment" || b.status === "confirmed"
-            ? { status: "paid", paid_at: new Date().toISOString() }
+            ? {
+                status: "paid",
+                paid_at: paid ? `${paid.on}T12:00:00Z` : new Date().toISOString(),
+                payment_method: paid?.method ?? (b.status === "awaiting_payment" ? "bonifico" : null),
+              }
             : {}
-        : action === "mark_unpaid" ? { status: "confirmed", paid_at: null }
+        : action === "mark_unpaid" ? { status: "confirmed", paid_at: null, payment_method: null }
         : action === "decline" ? { status: "declined" }
         : action === "cancel" ? { status: "cancelled" }
         : action === "link_sent" ? { link_sent_at: new Date().toISOString() }

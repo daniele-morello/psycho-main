@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { CalendarPlus, ChevronDown, Loader2, Mail, Pencil, Phone, Search } from "lucide-react";
-import { isDone, isTodo, type Booking, type BookingAction, type PatientData, type RequestsApi } from "@/admin/api";
+import { isDone, isTodo, type Booking, type BookingAction, type PatientData, type PaymentInfo, type PaymentMethod, type RequestsApi } from "@/admin/api";
 import Bookings, { DeleteSession, type BookingFocus } from "@/admin/Bookings";
 import MailBox from "@/admin/MailBox";
 import { freeMail } from "@/admin/messages";
@@ -29,6 +29,8 @@ const whenFmt = new Intl.DateTimeFormat("it-IT", {
 const nextFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const dayFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, day: "numeric", month: "long", year: "numeric" });
 
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date()); // "AAAA-MM-GG"
+
 const STATUS_TEXT: Record<string, string> = {
   pending: "Da confermare",
   proposed: "Da confermare",
@@ -47,7 +49,7 @@ function labelsOf(b: Booking, now: number): { tone: Tone; text: string }[] {
   return [
     done ? { tone: "gray", text: "Svolta" } : { tone: "ok", text: "Confermata" },
     b.status === "paid"
-      ? { tone: "green", text: b.paid_at ? `Pagata il ${dayFmt.format(new Date(b.paid_at))}` : "Pagata" }
+      ? { tone: "green", text: `Pagata${b.paid_at ? ` il ${dayFmt.format(new Date(b.paid_at))}` : ""}${b.payment_method ? ` · ${b.payment_method}` : ""}` }
       : b.payment_waived
         ? { tone: "gray", text: "Gratuita" }
         : { tone: done ? "orange" : "yellow", text: "Da pagare" },
@@ -85,6 +87,7 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [session, setSession] = useState<string | null>(null); // seduta aperta
+  const [paying, setPaying] = useState<string | null>(null); // seduta da segnare pagata
   const [next, setNext] = useState<{ id: string; n: number } | null>(null); // prossimo appuntamento
   const [wide, setWide] = useState(false); // calendario aperto, in una seduta
   const [wideTop, setWideTop] = useState(false); // calendario aperto, in alto
@@ -143,6 +146,7 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
 
   const openSession = (id: string | null) => {
     setSession(id);
+    setPaying(null);
     setWide(false);
     setNext(null);
     setWideNext(false);
@@ -156,18 +160,19 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
     );
   }
 
-  const act = async (action: BookingAction, ids: string[]) => {
+  const act = async (action: BookingAction, ids: string[], paid?: PaymentInfo) => {
     setBusy(true);
     setError("");
-    openSession(null);
+    if (!paid) openSession(null);
     let failed = false;
     for (const id of ids) {
-      if ((await api.manageBooking(action, id)).code) failed = true;
+      if ((await api.manageBooking(action, id, undefined, undefined, paid)).code) failed = true;
     }
     await load();
     setTopReload((n) => n + 1);
     onChange();
     setBusy(false);
+    openSession(null);
     if (failed) setError("L'operazione non è riuscita. Ho aggiornato l'elenco: controlla e riprova.");
   };
 
@@ -436,7 +441,15 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
                           </span>
                           <span className="flex flex-wrap items-center gap-2">
                           {b.status === "confirmed" && !b.payment_waived && (
-                            <button className={secondary} disabled={busy} onClick={() => void act("mark_paid", [b.id])}>
+                            <button
+                              className={secondary}
+                              disabled={busy}
+                              aria-expanded={paying === b.id}
+                              onClick={() => {
+                                openSession(null);
+                                setPaying(paying === b.id ? null : b.id);
+                              }}
+                            >
                               Segna pagata
                             </button>
                           )}
@@ -467,6 +480,9 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
                             <DeleteSession b={b} busy={busy} onDelete={() => void act("delete", [b.id])} />
                           )}
                           </span>
+                          {paying === b.id && (
+                            <PayForm busy={busy} onClose={() => setPaying(null)} onSave={(paid) => void act("mark_paid", [b.id], paid)} />
+                          )}
                           {session === b.id && (
                             <div className="w-full rounded-xl border border-stone-200 bg-stone-50 p-3">
                               <Bookings
@@ -521,6 +537,78 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
         </ul>
       )}
     </main>
+  );
+}
+
+// Come e quando è stata pagata la seduta.
+function PayForm({ busy, onClose, onSave }: { busy: boolean; onClose: () => void; onSave: (paid: PaymentInfo) => void }) {
+  const [method, setMethod] = useState<PaymentMethod>("bonifico");
+  const [on, setOn] = useState(today);
+  const [error, setError] = useState("");
+  const methods: { id: PaymentMethod; label: string }[] = [
+    { id: "bonifico", label: "Bonifico" },
+    { id: "contanti", label: "Contanti" },
+  ];
+  return (
+    <form
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!on) return setError("Scegli il giorno del pagamento.");
+        if (on > today()) return setError("Il giorno del pagamento non può essere nel futuro.");
+        if (on < `${Number(today().slice(0, 4)) - 4}-01-01`) return setError("Controlla l'anno del pagamento.");
+        onSave({ method, on });
+      }}
+      className="w-full rounded-xl border border-stone-200 bg-stone-50 p-3 space-y-3"
+    >
+      <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+        <fieldset disabled={busy}>
+          <legend className="text-xs text-stone-600 mb-1">Pagata con</legend>
+          <div className="flex gap-2">
+            {methods.map((m) => (
+              <label
+                key={m.id}
+                className={
+                  button +
+                  " cursor-pointer focus-within:ring-2 focus-within:ring-sage-300 " +
+                  (method === m.id ? "bg-sage-700 border-sage-700 text-white" : "bg-white border-stone-300 hover:border-sage-400")
+                }
+              >
+                <input type="radio" name="metodo" className="sr-only" checked={method === m.id} onChange={() => setMethod(m.id)} />
+                {m.label}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <label className="block">
+          <span className="block text-xs text-stone-600 mb-1">Giorno del pagamento</span>
+          <input
+            type="date"
+            value={on}
+            max={today()}
+            disabled={busy}
+            onChange={(e) => {
+              setOn(e.target.value);
+              setError("");
+            }}
+            className="rounded-lg border border-stone-300 bg-white px-3 py-1.5"
+          />
+        </label>
+      </div>
+      {error && (
+        <p role="alert" className="text-red-700">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <button type="submit" disabled={busy} className={button + " bg-sage-700 border-sage-700 text-white hover:bg-sage-800 inline-flex items-center gap-1.5"}>
+          {busy && <Loader2 className="w-4 h-4 animate-spin" />} Conferma il pagamento
+        </button>
+        <button type="button" disabled={busy} className={secondary} onClick={onClose}>
+          Annulla
+        </button>
+      </div>
+    </form>
   );
 }
 

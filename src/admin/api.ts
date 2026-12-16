@@ -169,7 +169,10 @@ export const isTentative = (s: BookingStatus) => s === "proposed" || s === "pend
 
 const isHeld = (b: Booking) => b.status === "confirmed" || b.status === "paid";
 export const isDone = (b: Booking, now: number) => isHeld(b) && Date.parse(b.ends_at) <= now;
-export const isToPay = (b: Booking, now: number) => isDone(b, now) && b.status === "confirmed" && !b.payment_waived;
+// Non ancora pagata, svolta o in programma.
+export const isUnpaid = (b: Booking) => (b.status === "confirmed" && !b.payment_waived) || b.status === "awaiting_payment";
+// Già svolta e non pagata: è questa che va sollecitata (contatore sulla scheda).
+export const isToPay = (b: Booking, now: number) => isDone(b, now) && isUnpaid(b);
 
 // Cose da fare dell'area riservata (contatore e barra "Da fare").
 export function bookingTodo(list: Booking[], now = Date.now()) {

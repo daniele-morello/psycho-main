@@ -28,7 +28,7 @@ const dayFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, day: "numeric", 
 function statusText(b: Booking, now: number): string {
   if (b.status === "paid") return isDone(b, now) ? "Svolta, pagata" : "In programma, già pagata";
   if (b.status === "confirmed") {
-    if (!isDone(b, now)) return "In programma";
+    if (!isDone(b, now)) return b.payment_waived ? "In programma, gratuita" : "In programma, da pagare";
     return b.payment_waived ? "Svolta, gratuita" : "Svolta, da pagare";
   }
   return (
@@ -102,14 +102,15 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
       (!q || `${p.name} ${p.surname} ${p.name} ${p.email ?? ""} ${p.phone ?? ""}`.toLowerCase().includes(q)),
   );
   const toPayTotal = patients.reduce((n, p) => n + p.toPay, 0);
+  const overdueTotal = patients.reduce((n, p) => n + p.overdue, 0);
 
   return (
     <main className="max-w-3xl mx-auto px-4 py-6 space-y-5">
       <div>
         <h2 className="text-lg font-medium mb-1">Pazienti</h2>
         <p className="text-sm text-stone-600">
-          {patients.length} {patients.length === 1 ? "paziente" : "pazienti"} · sedute svolte da pagare:{" "}
-          <strong>{toPayTotal}</strong>
+          {patients.length} {patients.length === 1 ? "paziente" : "pazienti"} · sedute da pagare:{" "}
+          <strong>{toPayTotal}</strong>, di cui già svolte: <strong>{overdueTotal}</strong>
         </p>
         <p className="text-xs text-stone-500 mt-1">
           L'elenco nasce dagli appuntamenti inseriti qui: una seduta conta come svolta quando è confermata e il suo orario è
@@ -173,7 +174,7 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                   <span className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
                     <Stat label="Svolte" value={p.done} />
                     <Stat label="Pagate" value={p.paid} />
-                    <Stat label="Da pagare" value={p.toPay} alert={p.toPay > 0} />
+                    <Stat label="Da pagare" value={p.toPay} alert={p.overdue > 0} />
                     <Stat label="In programma" value={p.planned} />
                   </span>
                 </button>

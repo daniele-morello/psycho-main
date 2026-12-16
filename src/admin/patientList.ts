@@ -1,4 +1,4 @@
-import { isDone, isToPay, type Booking } from "@/admin/api";
+import { isDone, isToPay, isUnpaid, type Booking } from "@/admin/api";
 
 // Elenco dei pazienti, ricavato ogni volta dagli appuntamenti: non è un secondo
 // archivio e non copia dati.
@@ -13,7 +13,8 @@ export type Patient = {
   sessions: Booking[]; // dalla più recente
   done: number;
   paid: number;
-  toPay: number;
+  toPay: number; // svolte o in programma
+  overdue: number; // solo quelle già svolte
   planned: number;
 };
 
@@ -44,7 +45,8 @@ export function buildPatients(rows: Booking[], now: number): Patient[] {
         sessions,
         done: sessions.filter((b) => isDone(b, now)).length,
         paid: sessions.filter((b) => b.status === "paid").length,
-        toPay: sessions.filter((b) => isToPay(b, now)).length,
+        toPay: sessions.filter(isUnpaid).length,
+        overdue: sessions.filter((b) => isToPay(b, now)).length,
         planned: sessions.filter((b) => isPlanned(b, now)).length,
       };
     })

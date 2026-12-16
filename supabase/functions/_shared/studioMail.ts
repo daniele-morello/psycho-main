@@ -28,15 +28,26 @@ const paragraphs = (text: string) =>
     )
     .join("\n      ");
 
-export type StudioButton = { label: string; url: string };
+export type StudioButton = { label: string; url: string; light?: boolean }; // light: sfondo bianco
+// Riga e pulsanti sotto la firma, separati dal testo.
+export type MailFooter = { text: string; buttons: StudioButton[] };
 
-export function studioHtml(heading: string, text: string, button?: StudioButton): string {
-  const link = button
-    ? `<p style="text-align:center;margin:24px 0;"><a href="${
-      escapeHtml(button.url)
-    }" style="display:inline-block;background:#3b5440;color:#ffffff;text-decoration:none;border-radius:999px;padding:12px 28px;font-size:16px;">${
-      escapeHtml(button.label)
-    }</a></p>`
+const buttonHtml = (b: StudioButton) =>
+  `<a href="${escapeHtml(b.url)}" style="display:inline-block;background:${b.light ? "#ffffff" : "#3b5440"};color:${
+    b.light ? "#3b5440" : "#ffffff"
+  };border:1px solid #3b5440;text-decoration:none;border-radius:999px;padding:12px 28px;margin:4px;font-size:16px;">${
+    escapeHtml(b.label)
+  }</a>`;
+
+const footerText = (f?: MailFooter) => (f ? `\n\n${f.text}\n${f.buttons.map((b) => `${b.label}: ${b.url}`).join("\n")}` : "");
+
+export function studioHtml(heading: string, text: string, button?: StudioButton, footer?: MailFooter): string {
+  const link = button ? `<p style="text-align:center;margin:24px 0;">${buttonHtml(button)}</p>` : "";
+  const extra = footer
+    ? `<div style="border-top:1px solid #e6d4c3;margin-top:24px;padding-top:24px;text-align:center;">
+        ${paragraphs(footer.text)}
+        <p style="margin:0;">${footer.buttons.map(buttonHtml).join(" ")}</p>
+      </div>`
     : "";
   return `<!DOCTYPE html>
 <html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
@@ -49,6 +60,7 @@ export function studioHtml(heading: string, text: string, button?: StudioButton)
     <div style="padding:40px 32px;">
       ${paragraphs(text)}
       ${link}
+      ${extra}
     </div>
     <div style="padding:20px 32px;background:#faf6f1;text-align:center;">
       <p style="color:#a89684;font-size:12px;margin:0;">Per qualsiasi domanda puoi rispondere a questa email o scrivere a ${THERAPIST_EMAIL}</p>
@@ -93,6 +105,7 @@ export async function sendFromStudio(mail: {
   files: { filename: string; content: string; encoding: "base64"; contentType: string }[];
   inReplyTo?: string;
   references?: string[];
+  footer?: MailFooter;
 }): Promise<{ code?: string; raw?: Uint8Array }> {
   const password = Deno.env.get("ARUBA_SMTP_PASSWORD");
   if (!password) return { code: "mail_not_configured" };
@@ -104,8 +117,8 @@ export async function sendFromStudio(mail: {
       from: FROM,
       to: hidden ? FROM : mail.to.map((address) => ({ name: "", address })),
       subject: mail.subject,
-      text: mail.text,
-      html: studioHtml(mail.subject, mail.text),
+      text: mail.text + footerText(mail.footer),
+      html: studioHtml(mail.subject, mail.text, undefined, mail.footer),
       attachments: mail.files,
       inReplyTo: mail.inReplyTo,
       references: mail.references,
@@ -135,6 +148,7 @@ export async function sendStudioMail(mail: {
   heading: string;
   text: string;
   button?: StudioButton;
+  footer?: MailFooter;
 }): Promise<string | null> {
   const password = Deno.env.get("ARUBA_SMTP_PASSWORD");
   if (!password) return "mail_not_configured";
@@ -145,8 +159,8 @@ export async function sendStudioMail(mail: {
       from: FROM,
       to: { name: "", address: mail.to },
       subject: mail.subject,
-      text: mail.button ? `${mail.text}\n\n${mail.button.label}: ${mail.button.url}` : mail.text,
-      html: studioHtml(mail.heading, mail.text, mail.button),
+      text: (mail.button ? `${mail.text}\n\n${mail.button.label}: ${mail.button.url}` : mail.text) + footerText(mail.footer),
+      html: studioHtml(mail.heading, mail.text, mail.button, mail.footer),
     });
     return null;
   } catch (e) {

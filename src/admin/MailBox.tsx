@@ -139,6 +139,12 @@ export default function MailBox({
           className={field}
         />
       </label>
+      {to && "booking_id" in target && target.manage && (
+        <p className="text-xs text-stone-600">
+          Sotto la firma si aggiungono da soli i pulsanti <strong>Modifica</strong> e <strong>Annulla</strong>, con cui la persona può
+          cambiare orario o disdire.
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-red-700">
           {error}

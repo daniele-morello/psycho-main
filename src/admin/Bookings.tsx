@@ -78,6 +78,12 @@ function messageFor(kind: MailKind, b: Booking, payment: PaymentSettings | null)
   if (kind === "cancel") return cancelMail(b);
   return confirmMail(b, payment);
 }
+// Email con i pulsanti «Modifica» e «Annulla». Il server ricontrolla e li toglie se il
+// termine è passato.
+const canManage = (kind: MailKind, b: Booking, payment: PaymentSettings | null) =>
+  ["confirm", "transfer", "moved"].includes(kind) &&
+  ["confirmed", "awaiting_payment", "paid"].includes(b.status) &&
+  Date.parse(b.starts_at) - (payment?.refund_notice_hours ?? 0) * HOUR > Date.now();
 export type BookingFocus = { open: string } | { create: true; at?: number };
 type Planner = { kind: "schedule" | "move"; id: string };
 
@@ -467,7 +473,7 @@ export default function Bookings({
       <MailBox
         key={`${b.id}-${open.kind}-${open.change ? "change" : open.failed ? "failed" : "mail"}`}
         api={api}
-        target={{ booking_id: b.id }}
+        target={{ booking_id: b.id, manage: canManage(open.kind, open.change?.preview ?? b, payment) }}
         to={b.email}
         who={`${b.name} ${b.surname}`}
         message={open.failed?.message ?? messageFor(open.kind, open.change?.preview ?? b, payment)}
@@ -501,7 +507,7 @@ export default function Bookings({
     setNotice(`${message} Invio l'email a ${b.email}…`);
     const kind: MailKind = b.status === "awaiting_payment" ? "transfer" : "confirm";
     const { code, saved } = await api
-      .sendMail({ booking_id: b.id }, messageFor(kind, b, pay))
+      .sendMail({ booking_id: b.id, manage: canManage(kind, b, pay) }, messageFor(kind, b, pay))
       .catch(() => ({ code: "mail_uncertain", saved: false }));
     if (code) {
       setNotice(message);

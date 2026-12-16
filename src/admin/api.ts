@@ -233,7 +233,8 @@ const calendarBooking = (b: Pick<Booking, "id" | "name" | "surname" | "starts_at
 
 // Destinatario di un'email: l'indirizzo lo legge il server dalla richiesta o
 // dalla prenotazione.
-export type MailTarget = { id: string } | { booking_id: string };
+// manage: con i pulsanti «Modifica» e «Annulla» per il paziente.
+export type MailTarget = { id: string } | { booking_id: string; manage?: boolean };
 export type MailContent = { subject: string; text: string };
 
 // Casella dello studio (scheda «Messaggi»): letta al momento da Aruba, mai salvata.

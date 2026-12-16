@@ -35,7 +35,7 @@ const toDraft = (p: PaymentSettings): Draft => ({
 const HOURS = {
   payment_window_hours: { min: 1, max: 336, label: "Tempo per fare il bonifico dalla richiesta (ore)" },
   payment_cutoff_hours: { min: 0, max: 336, label: "Bonifico comunque entro (ore prima della seduta)" },
-  refund_notice_hours: { min: 0, max: 720, label: "Rimborso completo se si disdice almeno (ore prima)" },
+  refund_notice_hours: { min: 0, max: 720, label: "Modifica e disdetta del paziente (ore prima della seduta)" },
 } as const;
 type HoursField = keyof typeof HOURS;
 
@@ -198,8 +198,8 @@ export default function Payment({ api }: { api: RequestsApi }) {
           </span>
         </label>
 
-        <div className="grid sm:grid-cols-3 gap-4">
-          {(Object.keys(HOURS) as HoursField[]).map((k) => (
+        <div className="grid sm:grid-cols-2 gap-4">
+          {(Object.keys(HOURS) as HoursField[]).filter((k) => k !== "refund_notice_hours").map((k) => (
             <label key={k} className="block text-sm">
               <span className="block text-stone-700 font-medium mb-2">{HOURS[k].label}</span>
               <input
@@ -215,6 +215,31 @@ export default function Payment({ api }: { api: RequestsApi }) {
           ))}
         </div>
 
+      </section>
+
+      <section className="bg-white rounded-2xl border border-stone-200 p-6 space-y-5">
+        <h2 className="text-lg font-medium">Modifica e disdetta</h2>
+        <label className="block text-sm">
+          <span className="block text-stone-700 font-medium mb-2">Il paziente può modificare o annullare fino a</span>
+          <span className="flex items-center gap-2">
+            <input
+              type="number"
+              min={HOURS.refund_notice_hours.min}
+              max={HOURS.refund_notice_hours.max}
+              step={1}
+              value={Number.isNaN(draft.refund_notice_hours) ? "" : draft.refund_notice_hours}
+              onChange={(e) => update({ refund_notice_hours: e.target.valueAsNumber })}
+              className={inputClass + " w-24"}
+            />
+            ore prima della seduta
+          </span>
+          <span className="block text-xs text-stone-500 mt-2">
+            Nelle email di conferma, di richiesta del bonifico e di cambio orario ci sono i pulsanti «Modifica» e «Annulla»: funzionano fino a
+            questo termine. Entro lo stesso termine chi ha già pagato ha diritto al rimborso completo. Se lo cambi, vale subito anche per le
+            email già inviate, che però riportano il termine di quando sono partite. Con 0 si può fino all'inizio della seduta.
+          </span>
+        </label>
+
         <label className="block text-sm">
           <span className="block text-stone-700 font-medium mb-2">Nota sulla disdetta (facoltativa)</span>
           <textarea
@@ -222,7 +247,7 @@ export default function Payment({ api }: { api: RequestsApi }) {
             maxLength={500}
             value={draft.cancellation_note ?? ""}
             onChange={(e) => update({ cancellation_note: e.target.value })}
-            placeholder="Ad esempio: per disdire rispondi all'email di conferma."
+            placeholder="Ad esempio: dopo questo termine chiama lo studio."
             className={inputClass + " w-full resize-none"}
           />
         </label>

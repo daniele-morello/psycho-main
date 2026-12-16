@@ -339,11 +339,11 @@ export default function Scheduler({
               <select
                 value={linked?.key ?? ""}
                 onChange={(e) => link(patients.find((p) => p.key === e.target.value) ?? null)}
-                className="w-full sm:w-[calc(50%-0.375rem)] rounded-lg border border-stone-300 px-3 py-2 bg-white"
+                className={"w-full sm:w-[calc(50%-0.375rem)] rounded-lg border border-stone-300 px-3 py-2 bg-white " + (linked ? "" : "italic")}
               >
-                <option value="">Nuovo paziente</option>
+                <option value="" className="italic">Nuovo paziente</option>
                 {patients.map((p) => (
-                  <option key={p.key} value={p.key}>
+                  <option key={p.key} value={p.key} className="not-italic">
                     {p.name} {p.surname}
                     {/* Stesso nome: un contatto per distinguerli. */}
                     {patients.some((x) => x !== p && sameName(x, p)) ? ` · ${p.email ?? p.phone ?? "nessun contatto"}` : ""}

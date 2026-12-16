@@ -27,6 +27,14 @@
 .animate-spot {
   animation: spot 0.8s ease-in-out 5;
 }
+/* Orario scelto nel calendario: lampeggia quando si sceglie e quando entra nello schermo. */
+@keyframes pick {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(168 126 92 / 0); opacity: 1; }
+  50% { box-shadow: 0 0 0 6px rgb(168 126 92 / 0.6); opacity: 0.55; }
+}
+.animate-pick {
+  animation: pick 0.8s ease-in-out 6;
+}
 
 @layer utilities {
   /* Fuori dagli orari di lavoro: righe sottili sul bianco, opposte a quelle dei blocchi. */

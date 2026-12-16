@@ -54,6 +54,24 @@ export default function WeekGrid({
     if (column && box) box.scrollLeft += column.getBoundingClientRect().left - box.getBoundingClientRect().left - 56;
   }, []);
 
+  // L'orario scelto lampeggia per farsi trovare, ma solo da quando è visibile: il
+  // calendario può essere più in basso nella pagina.
+  const picked = selected[0];
+  useEffect(() => {
+    const block = scroller.current?.querySelector("[data-selected]");
+    if (!block) return;
+    const seen = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        block.classList.add("animate-pick");
+        seen.disconnect();
+      },
+      { threshold: 0.5 },
+    );
+    seen.observe(block);
+    return () => seen.disconnect();
+  }, [picked]);
+
   const from = dayStart(days[0]);
   const to = dayStart(addDays(days[days.length - 1], 1));
 
@@ -303,7 +321,7 @@ export default function WeekGrid({
                           className={
                             "absolute inset-x-0.5 rounded bg-sage-700 text-white text-[10px] leading-tight px-1 py-0.5 break-words overflow-hidden select-none " +
                             (active ? "touch-none " : "pointer-events-none ") +
-                            (active && drag ? "z-10 shadow-lg opacity-90 cursor-grabbing" : "shadow cursor-grab")
+                            (active && drag ? "z-10 shadow-lg opacity-90 cursor-grabbing" : active ? "z-10 shadow cursor-grab" : "shadow")
                           }
                           style={{ ...pos, ...(active && drag && { transform: `translate(${drag.dx}px, ${drag.dy}px)` }) }}
                         >

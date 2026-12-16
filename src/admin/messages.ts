@@ -126,13 +126,16 @@ export const requestMail = (name: string): Message => ({
   ),
 });
 
+export const sentNotice = (to: string, saved: boolean) =>
+  `Email inviata a ${to}. ${saved ? "La trovi in Posta, tra le inviate." : "La copia tra le inviate però non è stata salvata."}`;
+
 const MAIL_ERRORS: Record<string, string> = {
   mail_not_configured: "Email non inviata: l'invio dall'area riservata non è ancora configurato su Supabase.",
   mail_auth:
     "Email non inviata: la casella ha rifiutato la password. Se è stata cambiata di recente va aggiornata anche su Supabase.",
   mail_rejected: "Email non inviata: l'indirizzo è stato rifiutato. Controlla che sia scritto bene.",
   mail_uncertain:
-    "Non so dire se l'email è partita. Prima di riprovare controlla se ne è arrivata una copia in info@jerardaceglia.it.",
+    "Non so dire se l'email è partita: il collegamento è caduto. Prima di riprovare chiedi al destinatario se l'ha ricevuta, altrimenti potrebbe arrivargli due volte.",
   not_found: "Email non inviata: i dati non esistono più.",
   email_required: "Email non inviata: nella scheda manca l'indirizzo.",
   too_large: "Allegati troppo grandi: al massimo 5 MB in tutto.",

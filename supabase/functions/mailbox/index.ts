@@ -1,16 +1,18 @@
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 import { corsHeaders, json, readJson } from "../_shared/http.ts";
 import {
+  deleteFromTrash,
   type Folder,
+  folderCounts,
   FOLDERS,
   listMessages,
   moveMessage,
   readAttachment,
   readMessage,
+  saveSentCopy,
   setSeen,
-  storeSent,
   threadOf,
-  unreadCount,
+  tidyCopies,
   withMailbox,
 } from "../_shared/mailbox.ts";
 import { sendFromStudio } from "../_shared/studioMail.ts";
@@ -20,8 +22,8 @@ import { sendFromStudio } from "../_shared/studioMail.ts";
 // Accesso: solo con il token di sessione di un admin che ha completato il secondo
 // fattore (is_admin, controllato dal database).
 //
-// Azioni: unread, list, read, attachment, seen, move, send.
-// I messaggi si spostano al massimo nel cestino: niente eliminazione definitiva.
+// Azioni: unread, list, read, attachment, seen, move, delete, empty_trash, tidy, send.
+// L'eliminazione definitiva vale solo per i messaggi già nel cestino.
 //
 // PRIVACY: nulla viene salvato su Supabase. I messaggi restano nella casella Aruba.
 
@@ -79,7 +81,15 @@ Deno.serve(async (request: Request) => {
   const invalid = () => json(request, METHODS, 400, { code: "invalid" });
 
   try {
-    if (action === "unread") return ok({ unseen: await withMailbox((c) => unreadCount(c)) });
+    if (action === "unread") {
+      const counts = await withMailbox((c, p) => folderCounts(c, p));
+      return ok({ unseen: counts.inbox.unseen, counts });
+    }
+    if (action === "empty_trash") {
+      await withMailbox((c, p) => deleteFromTrash(c, p, null));
+      return ok();
+    }
+    if (action === "tidy") return ok({ moved: await withMailbox((c, p) => tidyCopies(c, p)) });
 
     if (action === "list" && folder) {
       const offset = typeof body?.offset === "number" && Number.isInteger(body.offset) && body.offset >= 0 ? body.offset : 0;
@@ -93,6 +103,11 @@ Deno.serve(async (request: Request) => {
     if (action === "read") return ok(await withMailbox((c, p) => readMessage(c, p, folder, uid)));
     if (action === "seen") {
       await withMailbox((c, p) => setSeen(c, p, folder, uid, body?.seen === true));
+      return ok();
+    }
+    if (action === "delete") {
+      if (folder !== "trash") return invalid();
+      await withMailbox((c, p) => deleteFromTrash(c, p, uid));
       return ok();
     }
     if (action === "move") {
@@ -132,14 +147,9 @@ Deno.serve(async (request: Request) => {
     const reply = folder && uid ? { folder, uid } : null;
 
     const thread = reply ? await withMailbox((c, p) => threadOf(c, p, reply.folder, reply.uid)) : {};
-    const { code, raw } = await sendFromStudio({ to, subject, text, files, ...thread });
+    const { code, raw } = await sendFromStudio({ to, subject, text, files, hidden: body?.hidden === true, ...thread });
     if (code || !raw) return json(request, METHODS, code === "mail_not_configured" ? 503 : 502, { code: code ?? "mail_uncertain" });
 
-    // L'email è già partita: se la copia non si salva, si avvisa senza dare errore.
-    const saved = await withMailbox((c, p) => storeSent(c, p, raw, reply)).then(() => true, () => {
-      console.error(JSON.stringify({ event: "sent_copy_failed" }));
-      return false;
-    });
-    return ok({ ok: true, saved });
+    return ok({ ok: true, saved: await saveSentCopy(raw, reply) });
   }
 });

@@ -19,6 +19,15 @@
   }
 }
 
+/* Appuntamento aperto dal calendario: lampeggia per farsi trovare. */
+@keyframes spot {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(168 126 92 / 0); background-color: #fff; }
+  50% { box-shadow: 0 0 0 6px rgb(168 126 92 / 0.55); background-color: #f2e9df; }
+}
+.animate-spot {
+  animation: spot 0.8s ease-in-out 5;
+}
+
 @layer utilities {
   /* Periodi bloccati nel calendario delle sedute. */
   .bg-stripes {

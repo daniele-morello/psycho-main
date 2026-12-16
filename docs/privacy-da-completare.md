@@ -62,8 +62,8 @@ Versione in vigore nel codice: **2026-12-16** (solo modulo «Chiedo informazioni
       mostrano quindi un dato sulla salute: indicarlo nell'informativa consegnata
       ai pazienti.
 - [ ] Email agli appuntamenti inviate dall'area riservata (16/12/2026): passano da
-      Supabase alla casella Aruba; il testo non viene salvato, una copia resta in
-      info@jerardaceglia.it.
+      Supabase alla casella Aruba; il testo non viene salvato, una copia resta
+      tra le inviate di info@jerardaceglia.it.
 - [ ] Scheda «Posta» (16/12/2026): la casella info@ si legge e si scrive dall'area
       riservata. Le email passano da Supabase e non vengono salvate. Chi ha accesso
       all'area riservata legge tutta la posta: vale anche per i prossimi accessi.

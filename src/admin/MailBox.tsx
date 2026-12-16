@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Copy, Loader2, Send } from "lucide-react";
 import { REPLY_MAX, type MailTarget, type RequestsApi } from "@/admin/api";
-import { mailErrorOr, type Message } from "@/admin/messages";
+import { mailErrorOr, sentNotice, type Message } from "@/admin/messages";
 
 // Email già pronta: si può inviare subito o modificare. Parte dalla casella dello
 // studio, con la stessa veste grafica di tutte le altre. Il testo non viene salvato.
@@ -60,9 +60,9 @@ export default function MailBox({
     const body = await save();
     if (body === null) return setBusy(false);
     const mail = { ...message, subject, text: body };
-    const code = await api.sendMail(target, mail).then((x) => x.code, () => "mail_uncertain");
+    const { code, saved } = await api.sendMail(target, mail).catch(() => ({ code: "mail_uncertain", saved: false }));
     setBusy(false);
-    if (!code) onSent(`Email inviata a ${to}. Una copia arriva in info@jerardaceglia.it.`, true);
+    if (!code) onSent(sentNotice(to ?? "", !!saved), true);
     else if (pending) pending.onFailed(mail, mailErrorOr(code));
     else setError(mailErrorOr(code));
   };

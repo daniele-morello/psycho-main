@@ -1,7 +1,24 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { Loader2, LockKeyhole, LogOut, ShieldCheck } from "lucide-react";
+import {
+  Banknote,
+  CalendarCheck,
+  CalendarDays,
+  CalendarOff,
+  CalendarSearch,
+  Clock,
+  KeyRound,
+  Loader2,
+  LockKeyhole,
+  LogOut,
+  Mail as MailIcon,
+  MessageSquareText,
+  Settings as SettingsIcon,
+  ShieldCheck,
+  UsersRound,
+  type LucideIcon,
+} from "lucide-react";
 import Requests from "@/admin/Requests";
 import Settings from "@/admin/Settings";
 import Blocks from "@/admin/Blocks";
@@ -12,6 +29,7 @@ import Bookings, { type BookingFocus } from "@/admin/Bookings";
 import CalendarView from "@/admin/CalendarView";
 import Mail from "@/admin/Mail";
 import Patients from "@/admin/Patients";
+import { PatientColors, patientColors } from "@/admin/patientColors";
 import { bookingTodo, supabaseApi, type RequestsApi } from "@/admin/api";
 
 const IDLE_LIMIT_MS = 20 * 60 * 1000;
@@ -401,8 +419,10 @@ export function Shell({
   api: RequestsApi;
   demo?: boolean;
 }) {
-  type Tab = "calendar" | "mail" | "admins" | "bookings" | "patients" | "requests" | "settings" | "blocks" | "availability" | "payment";
+  type Tab = "calendar" | "bookings" | "patients" | "requests" | "mail" | "settings";
+  type Section = "hours" | "blocks" | "availability" | "payment" | "admins";
   const [tab, setTab] = useState<Tab>("calendar");
+  const [section, setSection] = useState<Section>("hours");
   const [focus, setFocus] = useState<BookingFocus | undefined>();
   const go = (next: Tab, target?: BookingFocus) => {
     setFocus(target);
@@ -410,18 +430,22 @@ export function Shell({
     window.scrollTo(0, 0);
   };
   const [todo, setTodo] = useState({ pending: 0, proposedDue: 0, linkMissing: 0, awaiting: 0, toPay: 0 });
+  const [colorOf, setColorOf] = useState(() => patientColors([]));
   const [newRequests, setNewRequests] = useState(0);
   const [unread, setUnread] = useState(0);
 
   // La posta si controlla all'apertura e dalla sua scheda, non ogni due minuti.
   useEffect(() => {
-    api.mailUnread().then(setUnread, () => undefined); // l'errore si vede nella scheda
+    api.mailCounts().then((c) => setUnread(c.inbox.unseen), () => undefined); // l'errore si vede nella scheda
   }, [api]);
 
   // Promemoria sempre visibile: prenotazioni e sedute da confermare, link non inviati.
   const refreshTodo = useCallback(async () => {
     try {
-      setTodo(bookingTodo(await api.listBookings()));
+      const list = await api.listBookings();
+      setTodo(bookingTodo(list));
+      const names = [...list].sort((a, b) => a.created_at.localeCompare(b.created_at)).map((b) => `${b.name} ${b.surname}`);
+      setColorOf(() => patientColors(names));
     } catch {
       /* il tab Prenotazioni mostra l'errore */
     }
@@ -453,17 +477,20 @@ export function Shell({
     };
   }, [refreshTodo, refreshRequests]);
 
-  const tabs: { id: Tab; label: string; badge?: number; hint?: string }[] = [
-    { id: "calendar", label: "Calendario" },
-    { id: "bookings", label: "Prenotazioni", badge: todo.pending + todo.proposedDue + todo.linkMissing, hint: "da gestire" },
-    { id: "patients", label: "Pazienti", badge: todo.toPay, hint: "sedute svolte da pagare" },
-    { id: "requests", label: "Richieste", badge: newRequests, hint: "nuove" },
-    { id: "mail", label: "Posta", badge: unread, hint: "da leggere" },
-    { id: "settings", label: "Impostazioni prenotazioni" },
-    { id: "blocks", label: "Blocchi" },
-    { id: "availability", label: "Disponibilità" },
-    { id: "payment", label: "Pagamento e disdetta" },
-    { id: "admins", label: "Accessi" },
+  const tabs: { id: Tab; label: string; icon: LucideIcon; badge?: number; hint?: string }[] = [
+    { id: "calendar", label: "Calendario", icon: CalendarDays },
+    { id: "bookings", label: "Prenotazioni", icon: CalendarCheck, badge: todo.pending + todo.proposedDue + todo.linkMissing, hint: "da gestire" },
+    { id: "patients", label: "Pazienti", icon: UsersRound, badge: todo.toPay, hint: "sedute svolte da pagare" },
+    { id: "requests", label: "Richieste", icon: MessageSquareText, badge: newRequests, hint: "nuove" },
+    { id: "mail", label: "Posta", icon: MailIcon, badge: unread, hint: "da leggere" },
+    { id: "settings", label: "Impostazioni", icon: SettingsIcon },
+  ];
+  const sections: { id: Section; label: string; icon: LucideIcon }[] = [
+    { id: "hours", label: "Prenotazioni", icon: Clock },
+    { id: "blocks", label: "Blocchi", icon: CalendarOff },
+    { id: "availability", label: "Disponibilità", icon: CalendarSearch },
+    { id: "payment", label: "Pagamento e disdetta", icon: Banknote },
+    { id: "admins", label: "Accessi", icon: KeyRound },
   ];
   const tabClass = (active: boolean) =>
     "px-3 py-1.5 rounded-full text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 " +
@@ -480,6 +507,7 @@ export function Shell({
   ].filter(Boolean);
 
   return (
+    <PatientColors.Provider value={colorOf}>
     <div className="min-h-screen">
       <header className="bg-sage-800 text-white">
         <div className="max-w-6xl mx-auto px-4 py-2 min-h-14 flex flex-wrap items-center justify-between gap-2">
@@ -490,6 +518,7 @@ export function Shell({
           <nav className="flex md:flex-wrap items-center gap-1 order-3 w-full overflow-x-auto" aria-label="Sezioni">
             {tabs.map((t) => (
               <button key={t.id} onClick={() => go(t.id)} aria-pressed={tab === t.id} className={tabClass(tab === t.id)}>
+                <t.icon className="w-4 h-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
                 {t.label}
                 {t.badge ? (
                   <span
@@ -532,17 +561,38 @@ export function Shell({
         <Requests api={api} newCount={newRequests} onChange={() => void refreshRequests()} />
       ) : tab === "mail" ? (
         <Mail api={api} onUnread={setUnread} />
-      ) : tab === "settings" ? (
-        <Settings api={api} />
-      ) : tab === "blocks" ? (
-        <Blocks api={api} />
-      ) : tab === "availability" ? (
-        <Availability api={api} />
-      ) : tab === "admins" ? (
-        <Admins api={api} />
       ) : (
-        <Payment api={api} />
+        <>
+          <nav className="max-w-3xl mx-auto px-4 pt-6 flex flex-wrap gap-2" aria-label="Impostazioni">
+            {sections.map((s) => (
+              <button
+                key={s.id}
+                onClick={() => setSection(s.id)}
+                aria-pressed={section === s.id}
+                className={
+                  "px-3 py-1.5 rounded-full text-sm inline-flex items-center gap-1.5 whitespace-nowrap border " +
+                  (section === s.id ? "bg-sage-700 border-sage-700 text-white" : "bg-white border-stone-300 hover:border-sage-400")
+                }
+              >
+                <s.icon className="w-4 h-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                {s.label}
+              </button>
+            ))}
+          </nav>
+          {section === "hours" ? (
+            <Settings api={api} />
+          ) : section === "blocks" ? (
+            <Blocks api={api} />
+          ) : section === "availability" ? (
+            <Availability api={api} />
+          ) : section === "payment" ? (
+            <Payment api={api} />
+          ) : (
+            <Admins api={api} />
+          )}
+        </>
       )}
     </div>
+    </PatientColors.Provider>
   );
 }

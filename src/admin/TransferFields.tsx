@@ -72,7 +72,7 @@ export default function TransferFields({
         )}
       </div>
       <p className="text-xs text-stone-500">
-        Le modifiche valgono solo per questa richiesta: i dati del tab «Pagamento e disdetta» non cambiano.
+        Le modifiche valgono solo per questa richiesta: i dati in Impostazioni, «Pagamento e disdetta», non cambiano.
       </p>
     </div>
   );

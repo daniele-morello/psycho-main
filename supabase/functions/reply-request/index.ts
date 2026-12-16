@@ -1,6 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 import { corsHeaders, json, readJson } from "../_shared/http.ts";
-import { sendStudioMail } from "../_shared/studioMail.ts";
+import { saveSentCopy } from "../_shared/mailbox.ts";
+import { sendFromStudio } from "../_shared/studioMail.ts";
 
 // Email scritta dalla professionista nell'area riservata: risposta a una richiesta
 // di contatto (id) oppure messaggio a un paziente (booking_id), inviata dalla sua
@@ -10,7 +11,7 @@ import { sendStudioMail } from "../_shared/studioMail.ts";
 // fattore (is_admin). I dati si leggono con quello stesso token, quindi valgono
 // anche le policy del database: qui non serve la chiave service_role.
 //
-// PRIVACY: il testo non viene salvato. Il destinatario è sempre l'indirizzo già
+// PRIVACY: il testo non viene salvato su Supabase; la copia sta tra le inviate. Il destinatario è sempre l'indirizzo già
 // salvato nella richiesta o nella prenotazione: non si può scegliere da fuori.
 
 const METHODS = "POST";
@@ -66,13 +67,7 @@ Deno.serve(async (request: Request) => {
 
   // L'oggetto è anche il titolo nel riquadro verde in cima all'email.
   const subject = line(body?.subject, DEFAULT_SUBJECT);
-  const failure = await sendStudioMail({
-    to,
-    subject,
-    heading: subject,
-    text,
-    copy: true,
-  });
-  if (failure) return json(request, METHODS, failure === "mail_not_configured" ? 503 : 502, { code: failure });
-  return json(request, METHODS, 200, { ok: true });
+  const { code, raw } = await sendFromStudio({ to: [to], subject, text, files: [] });
+  if (code || !raw) return json(request, METHODS, code === "mail_not_configured" ? 503 : 502, { code: code ?? "mail_uncertain" });
+  return json(request, METHODS, 200, { ok: true, saved: await saveSentCopy(raw) });
 });

@@ -1,10 +1,12 @@
-// Un colore per paziente nei calendari. Nasce dal nome mentre si disegna la
+import { createContext, useContext } from "react";
+
+// Un colore per paziente, uguale in tutta l'area riservata. Nasce dal nome mentre si disegna la
 // pagina: non si salva da nessuna parte. È solo un aiuto, il nome resta scritto.
 // Niente verde: è il colore degli orari liberi e di quello scelto.
 
 export type PatientColor = { solid: string; soft: string; line: string; text: string };
 
-// Otto tinte ben distinte; oltre otto persone insieme si ripetono più scure.
+// Otto tinte ben distinte; oltre otto pazienti si ripetono più scure.
 const HUES = [212, 25, 285, 50, 335, 188, 255, 2];
 const shade = (solid: number) => (h: number): PatientColor => ({
   solid: `hsl(${h} 72% ${solid}%)`,
@@ -12,7 +14,7 @@ const shade = (solid: number) => (h: number): PatientColor => ({
   line: `hsl(${h} 50% 42%)`,
   text: `hsl(${h} 60% 18%)`,
 });
-const PALETTE = [...HUES.map(shade(86)), ...HUES.map(shade(74))];
+const PALETTE = [...HUES.map(shade(86)), ...HUES.map(shade(74)), ...HUES.map(shade(64))];
 
 const keyOf = (name: string) => name.trim().toLowerCase();
 function hash(s: string): number {
@@ -21,14 +23,15 @@ function hash(s: string): number {
   return h;
 }
 
-// Ognuno parte dal colore legato al suo nome; se nella stessa schermata è già
-// preso, passa al successivo. Oltre 16 persone insieme i colori si ripetono.
+// Ognuno parte dal colore legato al suo nome; se è già preso, passa al successivo.
+// I nomi vanno dati dal primo inserito all'ultimo: così un paziente nuovo non
+// cambia il colore degli altri. Oltre 24 pazienti i colori si ripetono.
 export function patientColors(names: string[]): (name: string) => PatientColor {
   const map = new Map<string, number>();
   let used = new Set<number>();
-  for (const key of [...new Set(names.map(keyOf))].sort()) {
+  for (const key of new Set(names.map(keyOf))) {
     if (used.size === PALETTE.length) used = new Set();
-    const tier = used.size < HUES.length ? 0 : HUES.length;
+    const tier = Math.floor(used.size / HUES.length) * HUES.length;
     let i = hash(key) % HUES.length;
     while (used.has(tier + i)) i = (i + 1) % HUES.length;
     i += tier;
@@ -37,6 +40,10 @@ export function patientColors(names: string[]): (name: string) => PatientColor {
   }
   return (name) => PALETTE[map.get(keyOf(name)) ?? hash(keyOf(name)) % HUES.length];
 }
+
+// Colori calcolati una volta sola, su tutti i pazienti, da chi apre l'area.
+export const PatientColors = createContext(patientColors([]));
+export const usePatientColors = () => useContext(PatientColors);
 
 // Confermato: pieno, con una riga a sinistra. Da confermare: chiaro e tratteggiato.
 export const patientStyle = (c: PatientColor, tentative: boolean) => ({

@@ -19,11 +19,13 @@ import {
   modeLabel,
   movedMail,
   reasonFor,
+  sentNotice,
   shortWhen,
   transferMail,
   when,
   type Message,
 } from "@/admin/messages";
+import PatientDot from "@/admin/PatientDot";
 import { buildPatients } from "@/admin/patientList";
 import Scheduler from "@/admin/Scheduler";
 import { checkTransfer, transferDraft, type TransferDraft } from "@/admin/transfer";
@@ -43,7 +45,7 @@ function remaining(iso: string): string {
 
 const ERRORS: Record<string, string> = {
   payment_not_configured:
-    "Per chiedere il bonifico mancano prezzo o coordinate: impostali nel tab «Pagamento e disdetta», oppure usa «Conferma».",
+    "Per chiedere il bonifico mancano prezzo o coordinate: impostali in Impostazioni, «Pagamento e disdetta», oppure usa «Conferma».",
   too_late: "L'appuntamento è già passato.",
   too_late_to_pay:
     "Non c'è più tempo per il bonifico prima della seduta: sposta l'appuntamento più avanti oppure confermalo senza bonifico.",
@@ -470,7 +472,9 @@ export default function Bookings({
     if (!b || !created.mail || !b.email) return;
     setNotice(`${message} Invio l'email a ${b.email}…`);
     const kind: MailKind = b.status === "awaiting_payment" ? "transfer" : "confirm";
-    const code = await api.sendMail({ booking_id: b.id }, messageFor(kind, b, pay)).then((x) => x.code, () => "mail_uncertain");
+    const { code, saved } = await api
+      .sendMail({ booking_id: b.id }, messageFor(kind, b, pay))
+      .catch(() => ({ code: "mail_uncertain", saved: false }));
     if (code) {
       setNotice(message);
       setError(mailErrorOr(code));
@@ -478,16 +482,17 @@ export default function Bookings({
       return;
     }
     if (kind === "transfer") await act("link_sent", b);
-    setNotice(`${message} ${kind === "transfer" ? "Coordinate inviate" : "Conferma inviata"} a ${b.email}: una copia arriva in info@jerardaceglia.it.`);
+    setNotice(`${message} ${sentNotice(b.email, !!saved)}`);
   };
 
   const card = (b: Booking, extra: ReactNode) => (
     <li
       key={b.id}
       id={`booking-${b.id}`}
-      className={"bg-white rounded-xl border p-4 " + (b.id === openId ? "border-sage-500 ring-2 ring-sage-100" : "border-stone-200")}
+      className={"bg-white rounded-xl border p-4 " + (b.id === openId ? "border-sage-500 ring-2 ring-sage-100 animate-spot" : "border-stone-200")}
     >
       <p className="font-medium">
+        <PatientDot name={`${b.name} ${b.surname}`} />
         {b.name} {b.surname}
       </p>
       <p className="text-sm text-stone-700 mb-2">

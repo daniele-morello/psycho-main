@@ -2,8 +2,8 @@
 // (non da Resend), con la stessa veste grafica della «Richiesta ricevuta» di
 // send-confirmation-email.
 //
-// PRIVACY: il testo non viene salvato nel database né scritto nei log. Una copia
-// arriva alla casella dello studio.
+// PRIVACY: il testo non viene salvato nel database né scritto nei log. La copia
+// resta solo nella casella dello studio, tra le inviate.
 //
 // Segreto necessario: ARUBA_SMTP_PASSWORD, la password della casella.
 
@@ -82,12 +82,14 @@ function failureCode(e: unknown): string {
   return "mail_uncertain";
 }
 
-// Email scritta dalla scheda «Posta»: l'oggetto è anche il titolo nel riquadro
-// verde. Restituisce il messaggio spedito, da conservare tra le inviate.
+// Email a un paziente o scritta dalla scheda «Posta»: l'oggetto è anche il titolo
+// nel riquadro verde. Restituisce il messaggio da conservare tra le inviate.
+// Con `hidden` e più destinatari nessuno vede gli indirizzi degli altri.
 export async function sendFromStudio(mail: {
   to: string[];
   subject: string;
   text: string;
+  hidden?: boolean;
   files: { filename: string; content: string; encoding: "base64"; contentType: string }[];
   inReplyTo?: string;
   references?: string[];
@@ -96,10 +98,11 @@ export async function sendFromStudio(mail: {
   if (!password) return { code: "mail_not_configured" };
   const transport = smtp(password);
   try {
+    const hidden = mail.hidden === true && mail.to.length > 1;
     const composer = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: "windows" });
     const { message } = await composer.sendMail({
       from: FROM,
-      to: mail.to.map((address) => ({ name: "", address })),
+      to: hidden ? FROM : mail.to.map((address) => ({ name: "", address })),
       subject: mail.subject,
       text: mail.text,
       html: studioHtml(mail.subject, mail.text),
@@ -111,7 +114,12 @@ export async function sendFromStudio(mail: {
     });
     const raw = message as unknown as Uint8Array;
     await transport.sendMail({ envelope: { from: THERAPIST_EMAIL, to: mail.to }, raw: raw as never });
-    return { raw };
+    // I destinatari nascosti si scrivono solo nella copia dello studio.
+    const note = new TextEncoder().encode(hidden ? `Bcc: ${mail.to.join(",\r\n ")}\r\n` : "");
+    const copy = new Uint8Array(note.length + raw.length);
+    copy.set(note);
+    copy.set(raw, note.length);
+    return { raw: copy };
   } catch (e) {
     return { code: failureCode(e) };
   } finally {
@@ -119,14 +127,14 @@ export async function sendFromStudio(mail: {
   }
 }
 
-// Invia e restituisce null, oppure il codice dell'errore.
+// Email di servizio, senza copia tra le inviate. Restituisce null oppure il codice
+// dell'errore.
 export async function sendStudioMail(mail: {
   to: string;
   subject: string;
   heading: string;
   text: string;
   button?: StudioButton;
-  copy: boolean; // copia nascosta alla casella dello studio
 }): Promise<string | null> {
   const password = Deno.env.get("ARUBA_SMTP_PASSWORD");
   if (!password) return "mail_not_configured";
@@ -136,7 +144,6 @@ export async function sendStudioMail(mail: {
     await transport.sendMail({
       from: FROM,
       to: { name: "", address: mail.to },
-      ...(mail.copy && { bcc: { name: "", address: THERAPIST_EMAIL } }),
       subject: mail.subject,
       text: mail.button ? `${mail.text}\n\n${mail.button.label}: ${mail.button.url}` : mail.text,
       html: studioHtml(mail.heading, mail.text, mail.button),

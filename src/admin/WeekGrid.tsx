@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { isTentative, type BookingStatus, type CalendarData } from "@/admin/api";
 import { addDays, dayStart, hhmm, pad, rome, sameDay, toMin, TZ, WEEKDAYS, weekdayOf, ymdText, type YMD } from "@/admin/dates";
-import { patientColors, patientStyle } from "@/admin/patientColors";
+import { patientStyle, usePatientColors } from "@/admin/patientColors";
 import { computeSlots, zonedToUtc } from "../../supabase/functions/_shared/slots";
 import { closedHoliday } from "../../supabase/functions/_shared/holidays";
 
@@ -168,7 +168,7 @@ export default function WeekGrid({
     return list.slice(i + 1).some(hit) ? { right: "50%" } : {};
   };
 
-  const colorOf = useMemo(() => patientColors(data.bookings.map((b) => b.name)), [data.bookings]);
+  const colorOf = usePatientColors();
   const sessionMs = data.settings.session_minutes * 60_000;
   const today = rome(Date.now());
 

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowLeft, Loader2, Paperclip, PenLine, RefreshCw, Reply, Search, Send, Trash2, X } from "lucide-react";
-import type { MailAddress, MailFolder, MailMessage, MailPage, MailSummary, RequestsApi } from "@/admin/api";
+import { ArrowLeft, BookUser, Loader2, Paperclip, PenLine, RefreshCw, Reply, Search, Send, Trash2, X } from "lucide-react";
+import type { MailAddress, MailCounts, MailFolder, MailMessage, MailPage, MailSummary, RequestsApi } from "@/admin/api";
 import { hasRemoteImages, safeMailHtml } from "@/admin/mailHtml";
-import { mailErrorOr, SIGNATURE } from "@/admin/messages";
+import { mailErrorOr, sentNotice, SIGNATURE } from "@/admin/messages";
+import { buildPatients, type Patient } from "@/admin/patientList";
 
 // Casella info@jerardaceglia.it. I messaggi restano su Aruba: qui si leggono al
 // momento e non si salva nulla, né nel database né nel browser.
@@ -14,6 +15,9 @@ const FOLDERS: { id: MailFolder; label: string }[] = [
   { id: "junk", label: "Spam" },
   { id: "trash", label: "Cestino" },
 ];
+const STUDIO = "info@jerardaceglia.it";
+// Copia di un'email scritta dallo studio, finita tra quelle in arrivo.
+const isOwnCopy = (m: MailSummary) => m.from?.address.toLowerCase() === STUDIO && !m.to.some((a) => a.address.toLowerCase() === STUDIO);
 const MAX_TEXT = 20_000; // uguale a supabase/functions/mailbox
 const MAX_FILES = 5_000_000;
 const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
@@ -36,6 +40,8 @@ type Draft = { to: string; subject: string; text: string; reply?: { folder: Mail
 const secondary =
   "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm border bg-white border-stone-300 hover:border-sage-400 disabled:opacity-60";
 
+const danger = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm bg-red-700 text-white hover:bg-red-800 disabled:opacity-60";
+
 export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n: number) => void }) {
   const [folder, setFolder] = useState<MailFolder>("inbox");
   const [typed, setTyped] = useState("");
@@ -48,9 +54,18 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
   const [message, setMessage] = useState<MailMessage | null>(null);
   const [working, setWorking] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [counts, setCounts] = useState<MailCounts | null>(null);
+  const [ask, setAsk] = useState<"one" | "all" | null>(null); // conferma prima di eliminare
   const latest = useRef(0); // scarta le risposte arrivate in ritardo
   const opening = useRef(0);
 
+  const showCounts = useCallback(
+    (c: MailCounts) => {
+      setCounts(c);
+      onUnread(c.inbox.unseen);
+    },
+    [onUnread],
+  );
   const load = useCallback(
     async (offset = 0) => {
       const turn = ++latest.current;
@@ -59,7 +74,7 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
       try {
         const next = await api.mailList(folder, offset, query);
         if (turn !== latest.current) return;
-        onUnread(next.unseen);
+        showCounts(next.counts);
         setPage((old) => {
           if (!offset || !old) return next;
           const known = new Set(old.messages.map((m) => m.uid));
@@ -71,7 +86,7 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
         if (turn === latest.current) setLoading(false);
       }
     },
-    [api, folder, query, onUnread],
+    [api, folder, query, showCounts],
   );
 
   useEffect(() => {
@@ -83,6 +98,7 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
     opening.current++;
     setOpenUid(null);
     setMessage(null);
+    setAsk(null);
   };
   const changeFolder = (f: MailFolder) => {
     close();
@@ -96,6 +112,7 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
     const turn = ++opening.current;
     setOpenUid(m.uid);
     setMessage(null);
+    setAsk(null);
     setNotice("");
     setError("");
     try {
@@ -103,7 +120,7 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
       if (turn !== opening.current) return;
       setMessage(read);
       patch(m.uid, { seen: true });
-      if (!m.seen && folder === "inbox") api.mailUnread().then(onUnread, () => undefined);
+      if (!m.seen) api.mailCounts().then(showCounts, () => undefined);
     } catch (e) {
       if (turn !== opening.current) return;
       setOpenUid(null);
@@ -112,7 +129,7 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
   };
 
   // Sposta o segna da leggere: poi si torna all'elenco aggiornato.
-  const act = async (run: () => Promise<void>, text: string) => {
+  const act = async (run: () => Promise<unknown>, text: string) => {
     setWorking(true);
     setError("");
     try {
@@ -163,7 +180,7 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
   return (
     <main className="max-w-6xl mx-auto px-4 py-6 space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex gap-1 overflow-x-auto" role="group" aria-label="Cartelle">
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Cartelle">
           {FOLDERS.map((f) => (
             <button
               key={f.id}
@@ -172,6 +189,17 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
               className={"px-3 py-1.5 rounded-full text-sm whitespace-nowrap " + (folder === f.id ? "bg-sage-700 text-white" : "hover:bg-stone-200")}
             >
               {f.label}
+              {counts && (
+                <span className={"ml-1.5 text-xs " + (folder === f.id ? "text-sage-100" : "text-stone-500")} title={`${counts[f.id].total} messaggi`}>
+                  {counts[f.id].total}
+                </span>
+              )}
+              {counts && (f.id === "inbox" || f.id === "junk") && counts[f.id].unseen > 0 && (
+                <span className="ml-1.5 inline-block min-w-5 px-1.5 rounded-full bg-clay-500 text-white text-xs leading-5 text-center" title={`${counts[f.id].unseen} da leggere`}>
+                  {counts[f.id].unseen}
+                  <span className="sr-only"> da leggere</span>
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -208,6 +236,7 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
             setDraft(null);
             setNotice(text);
             if (folder === "sent") void load();
+            else api.mailCounts().then(showCounts, () => undefined);
           }}
         />
       )}
@@ -237,6 +266,36 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
               className="w-full rounded-lg border border-stone-300 pl-9 pr-3 py-2 bg-white text-sm"
             />
           </form>
+          {folder === "inbox" && page?.messages.some(isOwnCopy) && (
+            <div className="text-sm bg-sage-50 border border-sage-200 rounded-lg px-3 py-2 flex flex-wrap items-center gap-2">
+              <span>Qui ci sono copie di email che hai inviato tu.</span>
+              <button className={secondary} disabled={working} onClick={() => void act(() => api.mailTidy(), "Copie spostate tra le inviate.")}>
+                Spostale tra le inviate
+              </button>
+            </div>
+          )}
+          {folder === "trash" && !!counts?.trash.total && (
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              {ask === "all" ? (
+                <>
+                  <span>
+                    {counts.trash.total === 1 ? "Eliminare per sempre il messaggio nel cestino?" : `Eliminare per sempre tutti i ${counts.trash.total} messaggi del cestino?`} Non si
+                    può annullare.
+                  </span>
+                  <button className={danger} disabled={working} onClick={() => void act(() => api.mailEmptyTrash(), "Cestino svuotato.")}>
+                    Sì, elimina tutto
+                  </button>
+                  <button className={secondary} disabled={working} onClick={() => setAsk(null)}>
+                    No
+                  </button>
+                </>
+              ) : (
+                <button className={secondary} disabled={working} onClick={() => setAsk("all")}>
+                  <Trash2 className="w-4 h-4" /> Svuota il cestino
+                </button>
+              )}
+            </div>
+          )}
           {!page ? (
             loading && (
               <div className="flex justify-center py-16">
@@ -337,6 +396,22 @@ export default function Mail({ api, onUnread }: { api: RequestsApi; onUnread: (n
                         <Trash2 className="w-4 h-4" /> Nel cestino
                       </button>
                     )}
+                    {folder === "trash" && ask !== "one" && (
+                      <button className={secondary} disabled={working} onClick={() => setAsk("one")}>
+                        <Trash2 className="w-4 h-4" /> Elimina per sempre
+                      </button>
+                    )}
+                    {folder === "trash" && ask === "one" && (
+                      <span className="flex flex-wrap items-center gap-2 text-sm">
+                        Eliminare per sempre? Non si può annullare.
+                        <button className={danger} disabled={working} onClick={() => void act(() => api.mailDelete(message.uid), "Messaggio eliminato per sempre.")}>
+                          Sì, elimina
+                        </button>
+                        <button className={secondary} disabled={working} onClick={() => setAsk(null)}>
+                          No
+                        </button>
+                      </span>
+                    )}
                   </div>
                   {message.files.length > 0 && (
                     <ul className="flex flex-wrap gap-2 mb-4">
@@ -405,6 +480,61 @@ const readBase64 = (file: File) =>
     reader.readAsDataURL(file);
   });
 
+const splitAddresses = (text: string) => [...new Set(text.split(/[,;\s]+/).filter(Boolean))];
+
+// Rubrica: i pazienti con un'email, presi dagli appuntamenti. Non è un altro archivio.
+function AddressBook({ api, selected, onToggle }: { api: RequestsApi; selected: string[]; onToggle: (address: string) => void }) {
+  const [people, setPeople] = useState<Patient[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [filter, setFilter] = useState("");
+  useEffect(() => {
+    let alive = true;
+    api.listBookings().then(
+      (rows) => alive && setPeople(buildPatients(rows, Date.now()).filter((p) => p.email)),
+      () => alive && setFailed(true),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api]);
+  if (failed) return <p className="text-red-700">Non riesco a leggere i pazienti. Chiudi e riapri la rubrica.</p>;
+  if (!people) return <Loader2 className="w-5 h-5 animate-spin text-sage-600" />;
+  const q = filter.trim().toLowerCase();
+  const shown = people.filter((p) => `${p.name} ${p.surname} ${p.email}`.toLowerCase().includes(q));
+  return (
+    <div className="rounded-lg border border-stone-300 bg-white p-2 space-y-2">
+      <input
+        type="search"
+        autoComplete="off"
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+        aria-label="Cerca nella rubrica"
+        placeholder="Cerca un paziente"
+        className="w-full rounded-lg border border-stone-300 px-3 py-1.5"
+      />
+      {shown.length === 0 && <p className="px-2 text-stone-500">{q ? "Nessun paziente trovato." : "Nessun paziente con un'email."}</p>}
+      <ul className="max-h-56 overflow-y-auto">
+        {shown.map((p) => (
+          <li key={p.key}>
+            <label className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-sage-50 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={selected.some((a) => a.toLowerCase() === p.email!.toLowerCase())}
+                onChange={() => onToggle(p.email!)}
+                className="shrink-0"
+              />
+              <span className="min-w-0 break-words">
+                {p.name} {p.surname} <span className="text-xs text-stone-500 break-all">{p.email}</span>
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Compose({
   api,
   draft,
@@ -423,11 +553,17 @@ function Compose({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [askClose, setAskClose] = useState(false);
+  const [book, setBook] = useState(false);
+  const [hidden, setHidden] = useState(true);
+  const addresses = splitAddresses(to);
+  const toggle = (address: string) => {
+    const same = (a: string) => a.toLowerCase() === address.toLowerCase();
+    setTo((addresses.some(same) ? addresses.filter((a) => !same(a)) : [...addresses, address]).join(", "));
+  };
   const changed = to !== draft.to || subject !== draft.subject || text !== draft.text || files.length > 0;
 
   const send = async (e: FormEvent) => {
     e.preventDefault();
-    const addresses = [...new Set(to.split(/[,;\s]+/).filter(Boolean))];
     if (!addresses.length || addresses.some((a) => !ADDRESS.test(a))) return setError("Controlla l'indirizzo del destinatario.");
     if (addresses.length > 10) return setError("Al massimo 10 destinatari.");
     if (!subject.trim()) return setError("Scrivi l'oggetto: compare anche in cima all'email.");
@@ -439,8 +575,8 @@ function Compose({
     setError("");
     try {
       const attached = await Promise.all(files.map(async (f) => ({ name: f.name, type: f.type, data: await readBase64(f) })));
-      const { saved } = await api.mailSend({ to: addresses, subject: subject.trim(), text, files: attached, reply: draft.reply });
-      onSent(`Email inviata a ${addresses.join(", ")}. ${saved ? "La trovi tra le inviate." : "La copia tra le inviate però non è stata salvata."}`);
+      const { saved } = await api.mailSend({ to: addresses, subject: subject.trim(), text, files: attached, hidden, reply: draft.reply });
+      onSent(sentNotice(addresses.join(", "), saved));
     } catch (err) {
       setError(mailErrorOr((err as Error).message));
       setBusy(false);
@@ -455,9 +591,24 @@ function Compose({
         <span className="block text-xs font-normal text-stone-600">Da info@jerardaceglia.it, con la grafica dello studio.</span>
       </p>
       <label className="block">
-        <span className="block text-xs text-stone-600 mb-1">A (più indirizzi separati da virgola: ognuno vede gli altri)</span>
+        <span className="block text-xs text-stone-600 mb-1">A (più indirizzi separati da virgola)</span>
         <input type="text" inputMode="email" autoComplete="off" value={to} disabled={busy} onChange={(e) => setTo(e.target.value)} className={field} />
       </label>
+      <button type="button" disabled={busy} aria-expanded={book} onClick={() => setBook(!book)} className={secondary}>
+        <BookUser className="w-4 h-4" /> {book ? "Chiudi la rubrica" : "Scegli dai pazienti"}
+      </button>
+      {book && <AddressBook api={api} selected={addresses} onToggle={toggle} />}
+      {addresses.length > 1 && (
+        <label className="flex items-start gap-2 cursor-pointer">
+          <input type="checkbox" checked={hidden} disabled={busy} onChange={(e) => setHidden(e.target.checked)} className="mt-1 shrink-0" />
+          <span>
+            Nascondi gli indirizzi
+            <span className="block text-xs text-stone-600">
+              {hidden ? "Ognuno riceve l'email senza vedere gli altri destinatari." : "Attenzione: ogni destinatario vede gli indirizzi di tutti gli altri."}
+            </span>
+          </span>
+        </label>
+      )}
       <label className="block">
         <span className="block text-xs text-stone-600 mb-1">Oggetto (è anche il titolo nel riquadro verde)</span>
         <input type="text" maxLength={150} value={subject} disabled={busy} onChange={(e) => setSubject(e.target.value)} className={field} />

@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, Loader2, Mail, Phone, Search } from "lucide-react";
-import { isDone, isToPay, type Booking, type BookingAction, type RequestsApi } from "@/admin/api";
+import type { FormEvent } from "react";
+import { ChevronDown, Loader2, Mail, Pencil, Phone, Search } from "lucide-react";
+import { isDone, isToPay, type Booking, type BookingAction, type PatientData, type RequestsApi } from "@/admin/api";
 import MailBox from "@/admin/MailBox";
 import { freeMail } from "@/admin/messages";
-import { buildPatients } from "@/admin/patientList";
+import PatientDot from "@/admin/PatientDot";
+import { buildPatients, type Patient } from "@/admin/patientList";
+import { emailError, personNameError, phoneError } from "@/lib/validation";
 
 // Anagrafica dei pazienti: sedute fatte, pagate, da pagare e in programma.
 //
@@ -51,6 +54,7 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
   const [open, setOpen] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
   const [writing, setWriting] = useState<string | null>(null);
   const [sent, setSent] = useState<{ key: string; text: string } | null>(null);
 
@@ -155,11 +159,13 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                     setOpen(isOpen ? null : p.key);
                     setConfirmDelete(null);
                     setWriting(null);
+                    setEditing(null);
                     setSent(null);
                   }}
                 >
                   <span className="flex items-center justify-between gap-2">
                     <span className="font-medium">
+                      <PatientDot name={`${p.name} ${p.surname}`} />
                       {p.name} {p.surname}
                     </span>
                     <ChevronDown className={"w-4 h-4 text-stone-500 transition-transform " + (isOpen ? "rotate-180" : "")} />
@@ -180,6 +186,7 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                           className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-stone-900 break-all text-left"
                           onClick={() => {
                             setSent(null);
+                            setEditing(null);
                             setWriting(p.key);
                           }}
                         >
@@ -194,7 +201,36 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                         </a>
                       )}
                       <span>Dal {dayFmt.format(new Date(p.sessions[p.sessions.length - 1].starts_at))}</span>
+                      <button
+                        className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-stone-900"
+                        onClick={() => {
+                          setSent(null);
+                          setWriting(null);
+                          setEditing(p.key);
+                        }}
+                      >
+                        <Pencil className="w-3.5 h-3.5 shrink-0" /> Modifica i dati
+                      </button>
                     </div>
+
+                    {editing === p.key && (
+                      <EditPatient
+                        api={api}
+                        patient={p}
+                        onClose={() => setEditing(null)}
+                        onSaved={async () => {
+                          const list = await api.listBookings().catch(() => null);
+                          setEditing(null);
+                          onChange();
+                          if (!list) return load();
+                          setRows(list);
+                          // Cambiando i dati cambia anche la sua voce: resta aperta quella giusta.
+                          const key = buildPatients(list, Date.now()).find((x) => x.roots.includes(p.roots[0]))?.key ?? null;
+                          setOpen(key);
+                          if (key) setSent({ key, text: "Dati aggiornati, anche nei suoi appuntamenti." });
+                        }}
+                      />
+                    )}
 
                     {sent?.key === p.key && (
                       <p role="status" className="text-sm text-sage-800 bg-sage-50 border border-sage-200 rounded-lg px-3 py-2">
@@ -284,6 +320,90 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
         </ul>
       )}
     </main>
+  );
+}
+
+const EDIT_ERRORS: Record<string, string> = {
+  email_required: "L'email non si può togliere: ha sedute online o una richiesta arrivata dal sito.",
+  invalid: "Controlla i dati: qualcosa non è scritto nel modo giusto.",
+  forbidden: "Sessione non valida: esci e rientra.",
+  wrong_status: "Questo paziente è cambiato nel frattempo: aggiorna la pagina.",
+};
+
+function EditPatient({ api, patient, onClose, onSaved }: { api: RequestsApi; patient: Patient; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [data, setData] = useState<PatientData>({
+    name: patient.name,
+    surname: patient.surname,
+    email: patient.email ?? "",
+    phone: patient.phone ?? "",
+  });
+  const [errors, setErrors] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    const clean: PatientData = {
+      name: data.name.trim(),
+      surname: data.surname.trim(),
+      email: data.email.trim().toLowerCase(),
+      phone: data.phone.replace(/[\s.-]/g, ""),
+    };
+    const found = [
+      personNameError(clean.name, "nome"),
+      personNameError(clean.surname, "cognome"),
+      clean.email ? emailError(clean.email) : "",
+      phoneError(clean.phone),
+    ].filter(Boolean);
+    setErrors(found);
+    if (found.length) return;
+    setBusy(true);
+    const { code } = await api.updatePatient(patient.roots, clean).catch(() => ({ code: "error" }));
+    if (!code) return onSaved();
+    setErrors([EDIT_ERRORS[code] ?? "Non è stato possibile salvare. Riprova."]);
+    setBusy(false);
+  };
+
+  const field = (key: keyof PatientData, label: string, type = "text") => (
+    <label className="block">
+      <span className="block text-xs text-stone-600 mb-1">{label}</span>
+      <input
+        type={type}
+        autoComplete="off"
+        maxLength={key === "email" ? 254 : key === "phone" ? 40 : 80}
+        value={data[key]}
+        disabled={busy}
+        onChange={(e) => setData({ ...data, [key]: e.target.value })}
+        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 focus:outline-none focus:border-sage-500 focus:ring-2 focus:ring-sage-200"
+      />
+    </label>
+  );
+
+  return (
+    <form onSubmit={save} noValidate className="rounded-xl border border-sage-200 bg-sage-50 p-3 sm:p-4 text-sm space-y-3">
+      <p className="font-medium">Modifica i dati</p>
+      <div className="grid sm:grid-cols-2 gap-3">
+        {field("name", "Nome")}
+        {field("surname", "Cognome")}
+        {field("email", "Email", "email")}
+        {field("phone", "Telefono (facoltativo)", "tel")}
+      </div>
+      <p className="text-xs text-stone-600">Valgono per tutti i suoi appuntamenti, passati e futuri.</p>
+      {errors.length > 0 && (
+        <ul role="alert" className="text-red-700 space-y-0.5">
+          {errors.map((x) => (
+            <li key={x}>{x}</li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <button type="submit" disabled={busy} className={button + " bg-sage-700 border-sage-700 text-white hover:bg-sage-800 inline-flex items-center gap-1.5"}>
+          {busy && <Loader2 className="w-4 h-4 animate-spin" />} Salva
+        </button>
+        <button type="button" disabled={busy} className={secondary} onClick={onClose}>
+          Annulla
+        </button>
+      </div>
+    </form>
   );
 }
 

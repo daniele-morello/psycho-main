@@ -27,6 +27,8 @@ import { corsHeaders, json, readJson } from "../_shared/http.ts";
 //                 un paziente): confermato subito oppure con richiesta di bonifico.
 //                 L'email è obbligatoria solo se è online. Con patient_ids la seduta
 //                 si collega a un paziente già in elenco
+//   update_patient corregge nome, cognome, email e telefono di un paziente, in tutte le
+//                 sue prime prenotazioni (patient_ids)
 //   calendar      occupazione del periodo: impegni Google (solo occupato/libero),
 //                 blocchi, prenotazioni (solo codice e stato) e orari di lavoro
 //   expire        segna come scadute le prenotazioni non confermate o non pagate in
@@ -54,6 +56,7 @@ const ACTIONS = [
   "move",
   "calendar",
   "create",
+  "update_patient",
   "expire",
 ];
 const PERSON_NAME = /^[\p{L}][\p{L}\p{M}\s'‘’ʼ-]{0,79}$/u;
@@ -248,6 +251,49 @@ Deno.serve(async (request: Request) => {
     }
     await syncCalendarEvent(supabase, created as Row);
     return json(request, METHODS, 200, { ok: true, id: (created as Row).id });
+  }
+
+  if (action === "update_patient") {
+    const name = text(body?.name, 80);
+    const surname = text(body?.surname, 80);
+    const email = text(body?.email, 254).toLowerCase();
+    const phone = text(body?.phone, 40).replace(/[\s.-]/g, "");
+    const ids = Array.isArray(body?.patient_ids) ? [...new Set(body.patient_ids as unknown[])] : [];
+    if (
+      !ids.length || ids.length > 50 || ids.some((x) => typeof x !== "string" || !UUID.test(x)) ||
+      !PERSON_NAME.test(name) || !PERSON_NAME.test(surname) || (email && !validEmail(email)) || (phone && !PHONE_NUMBER.test(phone))
+    ) {
+      return json(request, METHODS, 400, { code: "invalid" });
+    }
+    const { data: roots, error: rootsError } = await supabase
+      .from("bookings")
+      .select("id,mode,created_by_admin")
+      .in("id", ids)
+      .is("first_booking_id", null);
+    if (rootsError) return json(request, METHODS, 503, { code: "unavailable" });
+    if ((roots ?? []).length !== ids.length) return json(request, METHODS, 409, { code: "wrong_status" });
+    if (!email) {
+      // Senza email solo chi è stato inserito dalla professionista e viene in presenza.
+      const { data: online, error: onlineError } = await supabase
+        .from("bookings")
+        .select("id")
+        .in("first_booking_id", ids)
+        .eq("mode", "online")
+        .limit(1);
+      if (onlineError) return json(request, METHODS, 503, { code: "unavailable" });
+      if (online?.length || roots?.some((r) => r.mode === "online" || !r.created_by_admin)) {
+        return json(request, METHODS, 400, { code: "email_required" });
+      }
+    }
+    const { error } = await supabase
+      .from("bookings")
+      .update({ name, surname, email: email || null, phone: phone || null })
+      .in("id", ids);
+    if (error) {
+      console.error(JSON.stringify({ event: "update_patient_failed", code: error.code ?? "unknown" }));
+      return json(request, METHODS, 503, { code: "unavailable" });
+    }
+    return json(request, METHODS, 200, { ok: true });
   }
 
   const id = typeof body?.id === "string" && UUID.test(body.id) ? body.id : null;

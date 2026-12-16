@@ -95,6 +95,7 @@ Deno.serve(async (request: Request) => {
     const { error: roleError } = await service.auth.admin.updateUserById(link.user.id, { app_metadata: { role: "admin" } });
     if (roleError) return json(request, METHODS, 503, { code: "unavailable" });
 
+    // Senza copia tra le inviate: il link dà accesso.
     const failure = await sendStudioMail({
       to: email,
       subject: "Accesso all'area riservata – Studio Dr.ssa Ceglia",
@@ -106,7 +107,6 @@ Deno.serve(async (request: Request) => {
         "Se non aspettavi questa email, ignorala e avvisa lo studio.",
       ].join("\n\n"),
       button: { label: "Attiva l'accesso", url: link.properties.action_link },
-      copy: false, // il link dà accesso: non deve restare in un'altra casella
     });
     if (failure) return json(request, METHODS, 502, { code: failure });
     return json(request, METHODS, 200, { ok: true });

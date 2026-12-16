@@ -59,8 +59,24 @@ function folderPaths(list: Any[]): Paths {
   };
 }
 
+// Aruba crea le cartelle solo al primo uso: se manca, si crea adesso.
+const NEW_NAMES: Record<Folder, string> = { inbox: "INBOX", sent: "Sent", junk: "Spam", trash: "Trash" };
+async function ensureFolder(client: Any, paths: Paths, folder: Folder): Promise<string> {
+  const path: string = paths[folder] ?? (await client.mailboxCreate(NEW_NAMES[folder]))?.path;
+  if (!path) throw new Error("folder_missing");
+  paths[folder] = path;
+  return path;
+}
+
 const people = (list: Any[] | undefined): Address[] =>
   (list ?? []).filter((a) => a.address).map((a) => ({ name: a.name ?? "", address: a.address }));
+
+// Destinatari. Se gli indirizzi sono nascosti tra loro, l'email è intestata allo
+// studio e quelli veri stanno in Bcc (solo nella copia tra le inviate).
+const recipients = (envelope: Any): Address[] => {
+  const hidden = people(envelope?.bcc);
+  return hidden.length ? hidden : people(envelope?.to);
+};
 
 type Part = { part: string; type: string; name: string; size: number };
 type Parts = { text: Part | null; html: Part | null; files: Part[] };
@@ -106,13 +122,19 @@ async function inFolder<T>(client: Any, paths: Paths, folder: Folder, run: () =>
   }
 }
 
-export async function unreadCount(client: Any): Promise<number> {
-  return (await client.status("INBOX", { unseen: true })).unseen ?? 0;
+export async function folderCounts(client: Any, paths: Paths) {
+  const counts = {} as Record<Folder, { total: number; unseen: number }>;
+  for (const f of FOLDERS) {
+    const s = paths[f] ? await client.status(paths[f], { messages: true, unseen: true }) : null;
+    counts[f] = { total: s?.messages ?? 0, unseen: s?.unseen ?? 0 };
+  }
+  return counts;
 }
 
 export async function listMessages(client: Any, paths: Paths, folder: Folder, offset: number, query: string) {
-  if (!paths[folder]) return { total: 0, unseen: 0, messages: [] };
-  const unseen = await unreadCount(client);
+  const counts = await folderCounts(client, paths);
+  const unseen = counts.inbox.unseen;
+  if (!paths[folder]) return { total: 0, unseen, counts, messages: [] };
   return inFolder(client, paths, folder, async () => {
     let total = client.mailbox.exists as number;
     let range: string;
@@ -127,14 +149,14 @@ export async function listMessages(client: Any, paths: Paths, folder: Folder, of
       const last = total - offset;
       range = last > 0 ? `${Math.max(1, last - PAGE + 1)}:${last}` : "";
     }
-    if (!range) return { total, unseen, messages: [] };
+    if (!range) return { total, unseen, counts, messages: [] };
     const messages = [];
     const fields = { uid: true, flags: true, envelope: true, bodyStructure: true, internalDate: true };
     for await (const m of client.fetch(range, fields, { uid })) {
       messages.push({
         uid: m.uid as number,
         from: people(m.envelope?.from)[0] ?? null,
-        to: people(m.envelope?.to),
+        to: recipients(m.envelope),
         subject: m.envelope?.subject ?? "",
         date: new Date(m.internalDate ?? m.envelope?.date ?? 0).toISOString(),
         seen: m.flags.has("\\Seen"),
@@ -142,7 +164,7 @@ export async function listMessages(client: Any, paths: Paths, folder: Folder, of
         files: partsOf(m.bodyStructure).files.length,
       });
     }
-    return { total, unseen, messages: messages.sort((a, b) => b.uid - a.uid) };
+    return { total, unseen, counts, messages: messages.sort((a, b) => b.uid - a.uid) };
   });
 }
 
@@ -156,7 +178,7 @@ export function readMessage(client: Any, paths: Paths, folder: Folder, uid: numb
       uid,
       from: people(m.envelope?.from)[0] ?? null,
       replyTo: people(m.envelope?.replyTo),
-      to: people(m.envelope?.to),
+      to: recipients(m.envelope),
       cc: people(m.envelope?.cc),
       subject: m.envelope?.subject ?? "",
       date: new Date(m.internalDate ?? m.envelope?.date ?? 0).toISOString(),
@@ -186,11 +208,30 @@ export function setSeen(client: Any, paths: Paths, folder: Folder, uid: number, 
       : client.messageFlagsRemove(String(uid), ["\\Seen"], { uid: true }));
 }
 
-export function moveMessage(client: Any, paths: Paths, folder: Folder, uid: number, to: Folder) {
-  const target = paths[to];
-  if (!target) throw new Error("folder_missing");
+export async function moveMessage(client: Any, paths: Paths, folder: Folder, uid: number, to: Folder) {
+  const target = await ensureFolder(client, paths, to);
   return inFolder(client, paths, folder, async () => {
     if (!(await client.messageMove(String(uid), target, { uid: true }))) throw new Error("not_found");
+  });
+}
+
+// Eliminazione definitiva: solo dal cestino. Senza uid si svuota tutto il cestino.
+export function deleteFromTrash(client: Any, paths: Paths, uid: number | null) {
+  return inFolder(client, paths, "trash", async () => {
+    if (!uid && !client.mailbox.exists) return;
+    if (!(await client.messageDelete(uid ? String(uid) : "1:*", { uid: true }))) throw new Error("delete_failed");
+  });
+}
+
+// Copie arrivate in passato nella posta in arrivo: scritte dallo studio ad altri.
+export async function tidyCopies(client: Any, paths: Paths): Promise<number> {
+  const target = await ensureFolder(client, paths, "sent");
+  return inFolder(client, paths, "inbox", async () => {
+    const found = ((await client.search({ from: THERAPIST_EMAIL, not: { to: THERAPIST_EMAIL } }, { uid: true })) || []) as number[];
+    if (!found.length) return 0;
+    await client.messageFlagsAdd(found.join(","), ["\\Seen"], { uid: true });
+    if (!(await client.messageMove(found.join(","), target, { uid: true }))) throw new Error("move_failed");
+    return found.length;
   });
 }
 
@@ -211,6 +252,14 @@ export async function storeSent(client: Any, paths: Paths, raw: Uint8Array, repl
     await inFolder(client, paths, reply.folder, () => client.messageFlagsAdd(String(reply.uid), ["\\Answered"], { uid: true }))
       .catch(() => undefined);
   }
-  if (!paths.sent) throw new Error("folder_missing");
-  await client.append(paths.sent, Buffer.from(raw), ["\\Seen"]);
+  await client.append(await ensureFolder(client, paths, "sent"), Buffer.from(raw), ["\\Seen"]);
 }
+
+// L'email è già partita: se la copia non si salva si restituisce false, senza errore.
+export const saveSentCopy = (raw: Uint8Array, reply: { folder: Folder; uid: number } | null = null): Promise<boolean> =>
+  withMailbox((c, p) => storeSent(c, p, raw, reply)).then(() => true, (e) => {
+    // Solo codici tecnici: il messaggio d'errore può contenere indirizzi.
+    const { code, serverResponseCode, responseStatus } = e as { code?: string; serverResponseCode?: string; responseStatus?: string };
+    console.error(JSON.stringify({ event: "sent_copy_failed", code: code ?? null, response: serverResponseCode ?? responseStatus ?? null }));
+    return false;
+  });

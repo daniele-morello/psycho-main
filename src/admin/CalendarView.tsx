@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarPlus, ChevronLeft, ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import { isTentative, type CalendarData, type RequestsApi } from "@/admin/api";
 import { addDays, DAY, dayStart, hhmm, mondayOf, monthFmt, rome, sameDay, TZ, WEEKDAYS, ymdText, type YMD } from "@/admin/dates";
-import { patientColors, patientStyle } from "@/admin/patientColors";
+import { patientStyle, usePatientColors } from "@/admin/patientColors";
 import WeekGrid from "@/admin/WeekGrid";
 
 // Schermata iniziale: tutti gli appuntamenti per giorno, settimana, 15 giorni, mese o anno.
 
-const FORTNIGHT = 15; // giorni, a partire da quello scelto (all'apertura: oggi)
+// Settimana e 15 giorni partono dal giorno scelto: all'apertura, oggi.
+const FORTNIGHT = 15;
 
 type View = "day" | "week" | "fortnight" | "month" | "year";
 const VIEWS: { value: View; label: string }[] = [
@@ -75,7 +76,7 @@ export default function CalendarView({
 
   const days = useMemo<YMD[]>(() => {
     if (view === "day") return [day];
-    if (view === "week") return Array.from({ length: 7 }, (_, i) => addDays(mondayOf(day), i));
+    if (view === "week") return Array.from({ length: 7 }, (_, i) => addDays(day, i));
     if (view === "fortnight") return Array.from({ length: FORTNIGHT }, (_, i) => addDays(day, i));
     if (view === "month") return monthDays({ ...day, d: 1 });
     return [{ y: day.y, m: 1, d: 1 }, { y: day.y, m: 12, d: 31 }];
@@ -272,7 +273,7 @@ function MonthGrid({
   onOpen: (id: string) => void;
   onDay: (d: YMD) => void;
 }) {
-  const colorOf = patientColors([...byDay.values()].flatMap((list) => list.map((b) => b.name)));
+  const colorOf = usePatientColors();
   return (
     <div className="grid grid-cols-7">
       {WEEKDAYS.map((w) => (

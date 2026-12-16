@@ -132,6 +132,8 @@ export type NewBooking = {
   patient_ids?: string[];
 };
 
+export type PatientData = { name: string; surname: string; email: string; phone: string }; // vuoto = tolto
+
 export type BookingAction =
   | "confirm"
   | "mark_paid"
@@ -249,12 +251,14 @@ export type MailMessage = {
   html: string | null;
   files: { part: string; type: string; name: string; size: number }[];
 };
-export type MailPage = { total: number; unseen: number; messages: MailSummary[] };
+export type MailCounts = Record<MailFolder, { total: number; unseen: number }>;
+export type MailPage = { total: number; counts: MailCounts; messages: MailSummary[] };
 export type OutgoingMail = {
   to: string[];
   subject: string;
   text: string;
   files: { name: string; type: string; data: string }[]; // base64
+  hidden: boolean; // più destinatari: nessuno vede gli altri
   reply?: { folder: MailFolder; uid: number };
 };
 
@@ -278,14 +282,17 @@ export type RequestsApi = {
   countNew(): Promise<number>;
   setStatus(id: string, status: RequestStatus): Promise<void>;
   // Invia dalla casella dello studio; il testo non viene salvato.
-  sendMail(target: MailTarget, mail: MailContent): Promise<{ code?: string }>;
+  sendMail(target: MailTarget, mail: MailContent): Promise<{ code?: string; saved?: boolean }>;
   // Posta: in caso di errore lanciano un Error con il codice.
-  mailUnread(): Promise<number>;
+  mailCounts(): Promise<MailCounts>;
   mailList(folder: MailFolder, offset: number, query: string): Promise<MailPage>;
   mailRead(folder: MailFolder, uid: number): Promise<MailMessage>;
   mailAttachment(folder: MailFolder, uid: number, part: string): Promise<Blob>;
   mailSeen(folder: MailFolder, uid: number, seen: boolean): Promise<void>;
   mailMove(folder: MailFolder, uid: number, to: MailFolder): Promise<void>;
+  mailDelete(uid: number): Promise<void>; // definitivo, solo dal cestino
+  mailEmptyTrash(): Promise<void>;
+  mailTidy(): Promise<number>; // vecchie copie: da «In arrivo» alle inviate
   mailSend(mail: OutgoingMail): Promise<{ saved: boolean }>; // saved: copia tra le inviate
   listAdmins(): Promise<AdminUser[]>;
   inviteAdmin(email: string): Promise<{ code?: string }>;
@@ -320,6 +327,8 @@ export type RequestsApi = {
     email?: string,
   ): Promise<{ code?: string }>;
   move(id: string, start: string, allowOverlap: boolean): Promise<{ code?: string }>;
+  // ids: tutte le prime prenotazioni del paziente.
+  updatePatient(ids: string[], data: PatientData): Promise<{ code?: string }>;
   createBooking(input: NewBooking): Promise<{ code?: string; id?: string }>;
 };
 
@@ -376,8 +385,8 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
     return data;
   };
   return {
-    async mailUnread() {
-      return ((await mailbox({ action: "unread" })) as { unseen: number }).unseen;
+    async mailCounts() {
+      return ((await mailbox({ action: "unread" })) as { counts: MailCounts }).counts;
     },
     async mailList(folder, offset, query) {
       return (await mailbox({ action: "list", folder, offset, query })) as MailPage;
@@ -393,6 +402,15 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
     },
     async mailMove(folder, uid, to) {
       await mailbox({ action: "move", folder, uid, to });
+    },
+    async mailDelete(uid) {
+      await mailbox({ action: "delete", folder: "trash", uid });
+    },
+    async mailEmptyTrash() {
+      await mailbox({ action: "empty_trash" });
+    },
+    async mailTidy() {
+      return ((await mailbox({ action: "tidy" })) as { moved: number }).moved;
     },
     async mailSend({ reply, ...mail }) {
       return (await mailbox({ action: "send", ...mail, ...reply })) as { saved: boolean };
@@ -422,11 +440,11 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
     },
     async sendMail(target, mail) {
       // Eseguita in Irlanda, come il database: il testo non passa da server fuori UE.
-      const { code } = await invokeFunction(client, "reply-request?forceFunctionRegion=eu-west-1", {
+      const { code, data } = await invokeFunction(client, "reply-request?forceFunctionRegion=eu-west-1", {
         ...target,
         ...mail,
       });
-      return { code };
+      return { code, saved: (data as { saved?: boolean } | undefined)?.saved };
     },
     async listAdmins() {
       const { code, data } = await invokeFunction(client, "manage-admins", { action: "list" });
@@ -573,6 +591,10 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       const { code } = await invokeManage(client, { action: "move", id, start, allow_overlap: allowOverlap });
       return { code };
     },
+    async updatePatient(ids, data) {
+      const { code } = await invokeManage(client, { action: "update_patient", patient_ids: ids, ...data });
+      return { code };
+    },
     async createBooking(input) {
       const { code, data } = await invokeManage(client, { action: "create", ...input });
       return { code, id: (data as { id?: string } | undefined)?.id };
@@ -606,6 +628,19 @@ export function demoApi(): RequestsApi {
       text: "Gentile Esempio,\n\necco le coordinate per il bonifico.",
     }),
   ];
+  mails.push(
+    demoMail(4, 60, { to: [{ name: "", address: "esempio.sette@example.com" }], subject: "Conferma della seduta", text: "Copia di un'email inviata." }),
+    demoMail(5, 70, { folder: "trash", from: { name: "Pubblicità", address: "promo@example.com" }, subject: "Offerta di esempio", text: "Prova." }),
+    demoMail(6, 80, { folder: "trash", from: { name: "Pubblicità", address: "promo@example.com" }, subject: "Altra offerta", text: "Prova." }),
+  );
+  const isCopy = (m: DemoMail) => m.folder === "inbox" && m.from?.address === studio.address && !m.to.some((a) => a.address === studio.address);
+  const mailCounts = () =>
+    Object.fromEntries(
+      (["inbox", "sent", "junk", "trash"] as const).map((f) => {
+        const list = mails.filter((m) => m.folder === f);
+        return [f, { total: list.length, unseen: list.filter((m) => !m.seen).length }];
+      }),
+    ) as MailCounts;
   let rows: ContactRequest[] = [
     {
       id: "demo-1",
@@ -826,6 +861,12 @@ export function demoApi(): RequestsApi {
       ];
       return {};
     },
+    async updatePatient(ids, data) {
+      const mine = (x: Booking) => ids.includes(x.first_booking_id ?? x.id);
+      if (!data.email && bookings.some((x) => mine(x) && x.mode === "online")) return { code: "email_required" };
+      bookings = bookings.map((x) => (mine(x) ? { ...x, ...data, email: data.email || null, phone: data.phone || null } : x));
+      return {};
+    },
     async createBooking(input) {
       const start = Date.parse(input.start);
       const length = settings.session_minutes * 60_000;
@@ -960,10 +1001,21 @@ export function demoApi(): RequestsApi {
     },
     async sendMail() {
       await new Promise((r) => setTimeout(r, 600));
-      return {};
+      return { saved: true };
     },
-    async mailUnread() {
-      return mails.filter((m) => m.folder === "inbox" && !m.seen).length;
+    async mailCounts() {
+      return mailCounts();
+    },
+    async mailDelete(uid) {
+      mails = mails.filter((m) => m.uid !== uid);
+    },
+    async mailEmptyTrash() {
+      mails = mails.filter((m) => m.folder !== "trash");
+    },
+    async mailTidy() {
+      const moved = mails.filter(isCopy).length;
+      mails = mails.map((m) => (isCopy(m) ? { ...m, folder: "sent" } : m));
+      return moved;
     },
     async mailList(folder, offset, query) {
       await new Promise((r) => setTimeout(r, 300));
@@ -973,7 +1025,7 @@ export function demoApi(): RequestsApi {
         .sort((a, b) => b.date.localeCompare(a.date));
       return {
         total: hits.length,
-        unseen: mails.filter((m) => m.folder === "inbox" && !m.seen).length,
+        counts: mailCounts(),
         messages: hits.slice(offset, offset + 30).map((m) => ({ ...m, files: m.files.length })),
       };
     },
@@ -999,7 +1051,7 @@ export function demoApi(): RequestsApi {
       mails = [
         ...mails,
         {
-          uid: mails.length + 1,
+          uid: Math.max(...mails.map((m) => m.uid)) + 1,
           folder: "sent",
           from: { name: "Dr.ssa Jerarda Damaris Ceglia", address: "info@jerardaceglia.it" },
           replyTo: [],

@@ -111,6 +111,11 @@ export type Booking = {
   bank_reason: string | null; // causale cambiata a mano; null = automatica
 };
 
+// Nota organizzativa su un paziente, legata alla sua prima prenotazione.
+export type PatientNote = { id: string; body: string; created_at: string };
+// Uguale al limite della tabella patient_notes.
+export const NOTE_MAX = 1000;
+
 // Coordinate e prezzo scelti per una singola richiesta di bonifico.
 export type TransferDetails = {
   holder: string;
@@ -342,6 +347,11 @@ export type RequestsApi = {
   // ids: tutte le prime prenotazioni del paziente.
   updatePatient(ids: string[], data: PatientData): Promise<{ code?: string }>;
   createBooking(input: NewBooking): Promise<{ code?: string; id?: string }>;
+  // Note del paziente, dalla più recente. In caso di errore lanciano.
+  listNotes(bookingIds: string[]): Promise<PatientNote[]>;
+  addNote(bookingId: string, body: string): Promise<void>;
+  updateNote(id: string, body: string): Promise<void>;
+  deleteNote(id: string): Promise<void>;
 };
 
 async function invokeFunction(
@@ -609,6 +619,28 @@ export function supabaseApi(client: SupabaseClient): RequestsApi {
       const { code } = await invokeManage(client, { action: "update_patient", patient_ids: ids, ...data });
       return { code };
     },
+    async listNotes(bookingIds) {
+      const { data, error } = await client
+        .from("patient_notes")
+        .select("id,body,created_at")
+        .in("booking_id", bookingIds)
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return (data ?? []) as PatientNote[];
+    },
+    async addNote(bookingId, body) {
+      const { error } = await client.from("patient_notes").insert({ booking_id: bookingId, body });
+      if (error) throw error;
+    },
+    async updateNote(id, body) {
+      // Con select: se la nota non c'è più, è un errore e non un salvataggio a vuoto.
+      const { error } = await client.from("patient_notes").update({ body }).eq("id", id).select("id").single();
+      if (error) throw error;
+    },
+    async deleteNote(id) {
+      const { error } = await client.from("patient_notes").delete().eq("id", id);
+      if (error) throw error;
+    },
     async createBooking(input) {
       const { code, data } = await invokeManage(client, { action: "create", ...input });
       return { code, id: (data as { id?: string } | undefined)?.id };
@@ -801,7 +833,22 @@ export function demoApi(): RequestsApi {
       confirm_deadline: null, first_booking_id: "b4", series_id: "s1",
     }),
   ];
+  let notes: (PatientNote & { booking_id: string })[] = [
+    { id: "n1", booking_id: "b4", body: "Preferisce il pomeriggio.", created_at: new Date(now - 2 * day).toISOString() },
+  ];
   return {
+    async listNotes(bookingIds) {
+      return notes.filter((n) => bookingIds.includes(n.booking_id)).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    },
+    async addNote(bookingId, body) {
+      notes = [...notes, { id: crypto.randomUUID(), booking_id: bookingId, body, created_at: new Date().toISOString() }];
+    },
+    async updateNote(id, body) {
+      notes = notes.map((n) => (n.id === id ? { ...n, body } : n));
+    },
+    async deleteNote(id) {
+      notes = notes.filter((n) => n.id !== id);
+    },
     async listBookings() {
       bookings = bookings.map((b) => (isOverdue(b) ? { ...b, status: "expired" } : b));
       return bookings.map((b) => ({ ...b }));
@@ -933,6 +980,7 @@ export function demoApi(): RequestsApi {
       if (!b) return { code: "not_found" };
       if (action === "delete") {
         bookings = bookings.filter((x) => x.id !== id && x.first_booking_id !== id);
+        notes = notes.filter((n) => n.booking_id !== id);
         return {};
       }
       if (action === "cancel_series") {

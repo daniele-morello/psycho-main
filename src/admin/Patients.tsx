@@ -6,7 +6,8 @@ import Bookings, { DeleteSession, type BookingFocus } from "@/admin/Bookings";
 import MailBox from "@/admin/MailBox";
 import { freeMail, mailErrorOr, paidMail, sentNotice } from "@/admin/messages";
 import PatientDot from "@/admin/PatientDot";
-import { buildPatients, type Patient } from "@/admin/patientList";
+import { buildPatients, mainRoot, type Patient } from "@/admin/patientList";
+import PatientNotes from "@/admin/PatientNotes";
 import Pill, { type Tone } from "@/admin/Pill";
 import { emailError, personNameError, phoneError } from "@/lib/validation";
 
@@ -14,8 +15,8 @@ import { emailError, personNameError, phoneError } from "@/lib/validation";
 // aspetta una decisione), sotto i pazienti con sedute, pagamenti e contatti.
 //
 // PRIVACY: non è un secondo archivio. Si ricava ogni volta dagli appuntamenti già
-// salvati, senza copiare dati; non c'è nessun campo per note o motivi della
-// terapia. Eliminando un paziente si eliminano anche tutte le sue sedute.
+// salvati, senza copiare dati. Le note sono solo organizzative: niente contenuti
+// clinici. Eliminando un paziente si eliminano anche le sue sedute e le sue note.
 
 const TZ = "Europe/Rome";
 const whenFmt = new Intl.DateTimeFormat("it-IT", {
@@ -238,7 +239,7 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
         heading={
           <>
             <h2 className="text-lg font-medium">Pazienti</h2>
-            <p className="text-xs text-stone-500">Dati di contatto e sedute, nessuna nota clinica.</p>
+            <p className="text-xs text-stone-500">Dati di contatto, sedute e note pratiche. Nessuna nota clinica.</p>
           </>
         }
       />
@@ -429,6 +430,8 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
                       />
                     )}
 
+                    <PatientNotes key={p.key} api={api} roots={p.roots} target={mainRoot(p)} />
+
                     <button
                       className={button + " bg-sage-700 border-sage-700 text-white hover:bg-sage-800 inline-flex items-center gap-1"}
                       disabled={busy}
@@ -535,7 +538,7 @@ export default function Patients({ api, focus, onChange }: { api: RequestsApi; f
                       <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm">
                         <p className="mb-2">
                           Eliminare definitivamente {p.name} {p.surname} e {p.sessions.length === 1 ? "la sua seduta" : `tutte le sue ${p.sessions.length} sedute`}, anche quelle in
-                          programma? Non si può annullare. Prima verifica di non doverle conservare per legge.
+                          programma, e le sue note? Non si può annullare. Prima verifica di non doverle conservare per legge.
                         </p>
                         <div className="flex gap-2">
                           <button

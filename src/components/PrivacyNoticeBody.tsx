@@ -116,6 +116,9 @@ export default function PrivacyNoticeBody() {
             bonifico, modalità (bonifico o contanti) e giorno del pagamento;
           </li>
           <li>
+            eventuali note organizzative, per esempio gli orari che preferisci;
+          </li>
+          <li>
             un codice di riferimento e un codice casuale, usato per i pulsanti descritti
             qui sotto.
           </li>
@@ -394,7 +397,7 @@ export default function PrivacyNoticeBody() {
           data dell’ultimo aggiornamento.
         </p>
         <p>
-          Ultimo aggiornamento: 16 dicembre 2026 (versione «2026-12-16b»). Insieme a
+          Ultimo aggiornamento: 16 dicembre 2026 (versione «2026-12-16c»). Insieme a
           ogni richiesta viene salvata la versione dell’informativa letta al momento
           dell’invio.
         </p>

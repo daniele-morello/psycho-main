@@ -25,10 +25,9 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 // Versione attuale dell'informativa. Durante il passaggio sono accettate anche le
 // precedenti, così il sito già pubblicato continua a funzionare finché non arriva
 // il push. Con la richiesta si salva la versione che la persona ha visto davvero.
-// Togliere "2026-12-16", "2026-12-15c", "2026-12-15b", "2026-12-15" e "2026-12-14" circa un giorno dopo che il nuovo sito è
-// online.
-const PRIVACY_VERSION = "2026-12-16b";
-const ACCEPTED_PRIVACY_VERSIONS = [PRIVACY_VERSION, "2026-12-16", "2026-12-15c", "2026-12-15b", "2026-12-15", "2026-12-14"];
+// Togliere le precedenti circa un giorno dopo che il nuovo sito è online.
+const PRIVACY_VERSION = "2026-12-16c";
+const ACCEPTED_PRIVACY_VERSIONS = [PRIVACY_VERSION, "2026-12-16b", "2026-12-16", "2026-12-15c", "2026-12-15b", "2026-12-15", "2026-12-14"];
 const IDEMPOTENCY_CONSTRAINT = "contact_requests_idempotency_key_key";
 const RATE_LIMIT_PER_HOUR = 5;
 const MAX_BODY_BYTES = 20_000;

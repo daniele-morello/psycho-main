@@ -4,8 +4,8 @@ Promemoria interno, non pubblicato nel sito. L'informativa pubblica
 (`src/components/PrivacyNoticeBody.tsx` e `public/informativa-privacy.html`,
 da tenere uguali) è scritta per il paziente; i dubbi aperti stanno qui.
 
-Versione in vigore nel codice: **2026-12-16b** (modulo «Chiedo informazioni», appuntamenti,
-pagamenti, pulsanti «Modifica» e «Annulla», sedute online).
+Versione in vigore nel codice: **2026-12-16c** (modulo «Chiedo informazioni», appuntamenti,
+note organizzative, pagamenti, pulsanti «Modifica» e «Annulla», sedute online).
 
 ## Dati dello studio
 
@@ -79,6 +79,10 @@ Note precedenti, utili per l'informativa dello studio:
 - [ ] Scheda «Posta» (16/12/2026): la casella info@ si legge e si scrive dall'area
       riservata. Le email passano da Supabase e non vengono salvate. Chi ha accesso
       all'area riservata legge tutta la posta: vale anche per i prossimi accessi.
+- [ ] Note nella scheda del paziente (16/12/2026): solo appunti organizzativi, mai
+      contenuti clinici. Le legge chi ha accesso all'area riservata e fanno parte
+      dei dati di cui il paziente può chiedere copia: indicarle anche
+      nell'informativa consegnata in studio.
 - [ ] Tab «Accessi» (16/12/2026): l'informativa del sito dice che i dati sono
       letti solo dalla professionista e che è lei ad accedere all'area riservata.
       Prima di dare l'accesso a un'altra persona: autorizzazione scritta e nuova

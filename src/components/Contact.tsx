@@ -5,7 +5,7 @@ import PrivacyNoticeDialog from "@/components/PrivacyNoticeDialog";
 import BookingForm from "@/components/BookingForm";
 import { emailError, personNameError, phoneError } from "@/lib/validation";
 
-const PRIVACY_VERSION = "2026-12-16b";
+const PRIVACY_VERSION = "2026-12-16c";
 // Prenotazione online del primo colloquio: per ora spenta. Rimettere true per
 // mostrare di nuovo la scelta «Chiedo informazioni / Prenoto il primo colloquio».
 const BOOKING_ENABLED = false;

@@ -819,7 +819,7 @@ export function DeleteSession({ b, busy, onDelete }: { b: Booking; busy: boolean
       {ask ? (
         <>
           <span>
-            Eliminare definitivamente?{b.first_booking_id ? "" : " Si eliminano anche tutte le sedute successive collegate."} Non si
+            Eliminare definitivamente?{b.first_booking_id ? "" : " Si eliminano anche tutte le sedute successive collegate e le note del paziente."} Non si
             può annullare.
           </span>
           <button className="px-3 py-1.5 rounded-full text-sm bg-red-700 text-white disabled:opacity-60" disabled={busy} onClick={onDelete}>

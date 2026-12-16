@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { ChevronDown, Loader2, Mail, Pencil, Phone, Search } from "lucide-react";
 import { isDone, isToPay, type Booking, type BookingAction, type PatientData, type RequestsApi } from "@/admin/api";
+import Bookings from "@/admin/Bookings";
 import MailBox from "@/admin/MailBox";
 import { freeMail } from "@/admin/messages";
 import PatientDot from "@/admin/PatientDot";
@@ -43,6 +44,10 @@ function statusText(b: Booking, now: number): string {
   )[b.status];
 }
 
+// Sedute che si possono ancora spostare o annullare.
+const isEditable = (b: Booking, now: number) =>
+  Date.parse(b.ends_at) > now && ["pending", "proposed", "awaiting_payment", "confirmed", "paid"].includes(b.status);
+
 const button = "px-3 py-1.5 rounded-full text-sm border disabled:opacity-60";
 const secondary = button + " bg-white border-stone-300 hover:border-sage-400";
 
@@ -55,6 +60,8 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const [session, setSession] = useState<string | null>(null); // seduta aperta
+  const [wide, setWide] = useState(false); // calendario aperto
   const [writing, setWriting] = useState<string | null>(null);
   const [sent, setSent] = useState<{ key: string; text: string } | null>(null);
 
@@ -71,7 +78,11 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
     void load();
   }, [load]);
 
-  const patients = useMemo(() => buildPatients(rows ?? [], Date.now()), [rows]);
+  const patients = useMemo(() => buildPatients(rows ?? [], Date.now(), open), [rows, open]);
+  const openSession = (id: string | null) => {
+    setSession(id);
+    setWide(false);
+  };
 
   if (rows === null) {
     return (
@@ -84,6 +95,7 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
   const act = async (action: BookingAction, ids: string[]) => {
     setBusy(true);
     setError("");
+    openSession(null);
     let failed = false;
     for (const id of ids) {
       if ((await api.manageBooking(action, id)).code) failed = true;
@@ -105,7 +117,7 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
   const overdueTotal = patients.reduce((n, p) => n + p.overdue, 0);
 
   return (
-    <main className="max-w-3xl mx-auto px-4 py-6 space-y-5">
+    <main className={(wide ? "max-w-6xl" : "max-w-3xl") + " mx-auto px-4 py-6 space-y-5"}>
       <div>
         <h2 className="text-lg font-medium mb-1">Pazienti</h2>
         <p className="text-sm text-stone-600">
@@ -161,6 +173,7 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                     setConfirmDelete(null);
                     setWriting(null);
                     setEditing(null);
+                    openSession(null);
                     setSent(null);
                   }}
                 >
@@ -264,6 +277,7 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                               {b.status === "paid" && b.paid_at ? ` il ${dayFmt.format(new Date(b.paid_at))}` : ""}
                             </span>
                           </span>
+                          <span className="flex flex-wrap items-center gap-2">
                           {b.status === "confirmed" && !b.payment_waived && (
                             <button className={secondary} disabled={busy} onClick={() => void act("mark_paid", [b.id])}>
                               Segna pagata
@@ -277,6 +291,30 @@ export default function Patients({ api, onChange }: { api: RequestsApi; onChange
                             >
                               Segna non pagata
                             </button>
+                          )}
+                          {(isEditable(b, now) || session === b.id) && (
+                            <button
+                              className={secondary}
+                              disabled={busy}
+                              aria-expanded={session === b.id}
+                              onClick={() => openSession(session === b.id ? null : b.id)}
+                            >
+                              {session === b.id ? "Chiudi" : "Modifica"}
+                            </button>
+                          )}
+                          </span>
+                          {session === b.id && (
+                            <div className="w-full rounded-xl border border-stone-200 bg-stone-50 p-3">
+                              <Bookings
+                                api={api}
+                                single={b.id}
+                                onPlanner={setWide}
+                                onChange={() => {
+                                  void load();
+                                  onChange();
+                                }}
+                              />
+                            </div>
                           )}
                         </li>
                       ))}

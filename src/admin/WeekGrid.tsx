@@ -7,7 +7,7 @@ import { closedHoliday } from "../../supabase/functions/_shared/holidays";
 
 // Griglia oraria di uno o più giorni: impegni del Google Calendar (solo "Occupato",
 // senza titolo), periodi bloccati e appuntamenti con il nome. Fuori dagli orari di
-// lavoro lo sfondo è grigio. Il resto è libero e resta vuoto. Cliccando un punto
+// lavoro lo sfondo è barrato. Il resto è libero e resta vuoto. Cliccando un punto
 // qualsiasi si sceglie quella mezz'ora.
 // Usata dal calendario iniziale e quando si fissa o si sposta una seduta.
 
@@ -58,7 +58,7 @@ export default function WeekGrid({
   const to = dayStart(addDays(days[days.length - 1], 1));
 
   // Ore mostrate: almeno 8-20, allargate agli orari di lavoro e agli appuntamenti.
-  let first = 8 * 60;
+  let first = 7 * 60;
   let last = 20 * 60;
   const include = (start: number, end: number) => {
     first = Math.min(first, Math.floor(start / 60) * 60);
@@ -173,7 +173,7 @@ export default function WeekGrid({
   return (
     <>
       <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 py-2 text-[11px] text-stone-600 border-b border-stone-100">
-        {data.hours.length > 0 && <Legend className="bg-stone-200/70 border border-stone-200" text="Fuori dagli orari di lavoro" />}
+        {data.hours.length > 0 && <Legend className="bg-hatch border border-stone-300" text="Fuori dagli orari di lavoro" />}
         <Legend className="bg-stone-300" text="Occupato nel tuo calendario" />
         <Legend className="bg-stripes border border-stone-300" text="Bloccato" />
         <Legend className="bg-gradient-to-r from-sky-200 via-orange-200 to-fuchsia-200" text="Appuntamento, un colore per paziente" />
@@ -234,7 +234,7 @@ export default function WeekGrid({
                   {closed(wd, !!holiday).map((g) => (
                     <div
                       key={`c${g.from}`}
-                      className="absolute inset-x-0 bg-stone-200/70 pointer-events-none"
+                      className="absolute inset-x-0 bg-hatch pointer-events-none"
                       style={{ top: ((g.from - first) / 30) * ROW, height: ((g.to - g.from) / 30) * ROW }}
                     />
                   ))}

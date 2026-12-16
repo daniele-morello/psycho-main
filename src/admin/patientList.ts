@@ -22,7 +22,8 @@ const isHeld = (b: Booking) => b.status === "confirmed" || b.status === "paid";
 const isPlanned = (b: Booking, now: number) =>
   Date.parse(b.ends_at) > now && (isHeld(b) || b.status === "proposed" || b.status === "awaiting_payment");
 
-export function buildPatients(rows: Booking[], now: number): Patient[] {
+// keep: paziente aperto, che resta in elenco anche se si annulla la sua unica seduta.
+export function buildPatients(rows: Booking[], now: number, keep?: string | null): Patient[] {
   // Stessa email e stesso nome = stessa persona, anche con più prime prenotazioni.
   // Senza email vale il telefono; senza nessuno dei due non si uniscono: potrebbero
   // essere due persone con lo stesso nome.
@@ -51,7 +52,7 @@ export function buildPatients(rows: Booking[], now: number): Patient[] {
       };
     })
     // Chi ha solo richieste rifiutate, scadute o da confermare non è un paziente.
-    .filter((p) => p.done + p.paid + p.planned > 0)
+    .filter((p) => p.done + p.paid + p.planned > 0 || p.key === keep)
     .sort((a, b) => `${a.name} ${a.surname}`.localeCompare(`${b.name} ${b.surname}`, "it"));
 }
 

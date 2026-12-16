@@ -84,10 +84,14 @@ export default function Bookings({
   api,
   onChange,
   focus,
+  single,
+  onPlanner,
 }: {
   api: RequestsApi;
   onChange: () => void;
   focus?: BookingFocus; // arrivo dal calendario
+  single?: string; // solo i comandi di questa seduta (scheda Pazienti)
+  onPlanner?: (open: boolean) => void; // il calendario ha bisogno di spazio
 }) {
   const [rows, setRows] = useState<Booking[] | null>(null);
   const [payment, setPayment] = useState<PaymentSettings | null>(null);
@@ -136,6 +140,8 @@ export default function Bookings({
       setShowArchive(true);
     }
   }, [openId, rows, showLater, showArchive]);
+
+  useEffect(() => onPlanner?.(!!planner), [planner, onPlanner]);
 
   // L'email appena preparata deve essere visibile, anche sul telefono.
   useEffect(() => {
@@ -415,7 +421,7 @@ export default function Bookings({
           setMail(null);
           setError(ERRORS[code]);
           await refresh();
-          window.scrollTo(0, 0); // l'errore è in cima
+          if (!single) window.scrollTo(0, 0); // l'errore è in cima
         }
         if (code) return { error: ERRORS[code] ?? "L'operazione non è riuscita. Riprova." };
         // La scadenza del bonifico parte da adesso, non da quando si è aperta l'email.
@@ -485,7 +491,7 @@ export default function Bookings({
     setNotice(`${message} ${sentNotice(b.email, !!saved)}`);
   };
 
-  const card = (b: Booking, extra: ReactNode) => (
+  const card = (b: Booking) => (
     <li
       key={b.id}
       id={`booking-${b.id}`}
@@ -518,13 +524,18 @@ export default function Bookings({
           </a>
         )}
       </div>
+      {cardBody(b)}
+    </li>
+  );
+  const cardBody = (b: Booking) => (
+    <>
       {sharing(b).length > 0 && (
         <p className="text-xs text-clay-800 mb-3 flex items-center gap-1">
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Stesso orario di{" "}
           {sharing(b).map((x) => `${x.name} ${x.surname}`).join(", ")}
         </p>
       )}
-      {extra}
+      {actionsFor(b)}
       {(b.status === "pending" || b.status === "proposed") && transferBox(b)}
       {mail?.id === b.id && !detached && mailBox(b, mail)}
       {cardNote?.id === b.id && (
@@ -533,7 +544,7 @@ export default function Bookings({
         </p>
       )}
       {plannerFor(b)}
-    </li>
+    </>
   );
 
   const button = "px-3 py-1.5 rounded-full text-sm border disabled:opacity-60";
@@ -554,6 +565,29 @@ export default function Bookings({
       </div>
     </div>
   );
+
+  const errorBox = error && (
+    <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
+      {error}
+    </p>
+  );
+  const noticeBox = notice && (
+    <p role="status" className="text-sm text-sage-800 bg-sage-50 border border-sage-200 rounded-lg px-4 py-3">
+      {notice}
+    </p>
+  );
+
+  if (single) {
+    const b = rows.find((x) => x.id === single);
+    return (
+      <div className="space-y-3">
+        {errorBox}
+        {noticeBox}
+        {mail && detached && mailBox(detached, mail)}
+        {b && <div>{cardBody(b)}</div>}
+      </div>
+    );
+  }
 
   return (
     <main className={(creating || planner ? "max-w-6xl" : "max-w-3xl") + " mx-auto px-4 py-6 space-y-8"}>
@@ -589,16 +623,8 @@ export default function Bookings({
         />
       )}
 
-      {error && (
-        <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="text-sm text-sage-800 bg-sage-50 border border-sage-200 rounded-lg px-4 py-3">
-          {notice}
-        </p>
-      )}
+      {errorBox}
+      {noticeBox}
 
       {mail && detached && mailBox(detached, mail)}
 
@@ -608,35 +634,7 @@ export default function Bookings({
           <p className="text-sm text-stone-500">Nessuna prenotazione da confermare.</p>
         ) : (
           <ul className="space-y-3">
-            {pending.map((b) =>
-              b.status === "proposed" ? (
-                card(
-                  b,
-                  <>
-                    <p className="text-xs text-clay-800 inline-flex items-center gap-1 mb-3">
-                      <Clock className="w-3.5 h-3.5" /> Seduta proposta: confermala, spostala o saltala. Se non la confermi
-                      prima dell'inizio si annulla da sola.
-                    </p>
-                    {proposedActions(b, true)}
-                  </>,
-                )
-              ) : card(
-                b,
-                <>
-                  <p className="text-xs text-clay-800 inline-flex items-center gap-1 mb-3">
-                    <Clock className="w-3.5 h-3.5" /> Da confermare entro {shortWhen(b.confirm_deadline ?? b.starts_at)} (
-                    {remaining(b.confirm_deadline ?? b.starts_at)}). Poi si annulla da sola.
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {confirmButtons(b)}
-                    {moveButton(b)}
-                    <button className={secondary} disabled={busy === b.id} onClick={() => prepareDecline(b)}>
-                      Rifiuta
-                    </button>
-                  </div>
-                </>,
-              ),
-            )}
+            {pending.map(card)}
           </ul>
         )}
       </section>
@@ -652,7 +650,7 @@ export default function Bookings({
           <p className="text-xs text-stone-500 mb-3">
             Tengono già occupato l'orario. Compaiono tra le cose da confermare una settimana prima.
           </p>
-          {showLater && <ul className="space-y-3">{later.map((b) => card(b, proposedActions(b, false)))}</ul>}
+          {showLater && <ul className="space-y-3">{later.map(card)}</ul>}
         </section>
       )}
 
@@ -660,46 +658,7 @@ export default function Bookings({
         <section className={panel + " border-dashed border-stone-400 bg-white/40"}>
           <SectionTitle icon={<Banknote className="w-5 h-5" />} color="bg-stone-600" title="In attesa di bonifico" count={awaiting.length} />
           <ul className="space-y-3">
-            {awaiting.map((b) =>
-              card(
-                b,
-                <>
-                  <p className="text-xs text-clay-800 inline-flex items-center gap-1 mb-2">
-                    <Clock className="w-3.5 h-3.5" /> Bonifico entro{" "}
-                    {b.payment_deadline ? shortWhen(b.payment_deadline) : "—"} (
-                    {b.payment_deadline ? remaining(b.payment_deadline) : ""}). Se non arriva in tempo, l'orario torna libero.
-                  </p>
-                  <p className={"text-xs mb-1 " + (b.link_sent_at ? "text-sage-700" : "text-red-700 font-medium")}>
-                    {b.link_sent_at
-                      ? `Coordinate inviate il ${shortWhen(b.link_sent_at)}.`
-                      : "Coordinate per il bonifico non ancora inviate."}
-                  </p>
-                  <p className="text-xs text-stone-500 mb-3">
-                    Causale da cercare nell'estratto conto: «{reasonFor(b)}».
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <button className={primary} disabled={busy === b.id} onClick={() => preparePaid(b)}>
-                      Bonifico ricevuto
-                    </button>
-                    <button className={secondary} disabled={busy === b.id} onClick={() => openMail(b, "transfer")}>
-                      {b.link_sent_at ? "Reinvia le coordinate" : "Invia le coordinate per il bonifico"}
-                    </button>
-                    {moveButton(b)}
-                    <button className={secondary} disabled={busy === b.id} onClick={() => prepareConfirm(b)}>
-                      Conferma senza bonifico
-                    </button>
-                    <button className={secondary} disabled={busy === b.id} onClick={() => prepareCancel(b)}>
-                      Annulla appuntamento
-                    </button>
-                  </div>
-                  {askSent === b.id &&
-                    promptBox("Hai inviato le coordinate per il bonifico?", async () => {
-                      setAskSent(null);
-                      await act("link_sent", b);
-                    })}
-                </>,
-              ),
-            )}
+            {awaiting.map(card)}
           </ul>
         </section>
       )}
@@ -710,34 +669,7 @@ export default function Bookings({
           <p className="text-sm text-stone-500">Nessun appuntamento in programma.</p>
         ) : (
           <ul className="space-y-3">
-            {upcoming.map((b) =>
-              card(
-                b,
-                <>
-                  <p className="text-xs text-sage-700 mb-3">
-                    {b.status === "paid" ? "Confermato e pagato." : "Confermato."}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      className={primary + " inline-flex items-center gap-1"}
-                      onClick={() => {
-                        setNotice("");
-                        setPlanner({ kind: "schedule", id: b.id });
-                      }}
-                    >
-                      <CalendarPlus className="w-4 h-4" /> Fissa il prossimo appuntamento
-                    </button>
-                    <button className={secondary} disabled={busy === b.id} onClick={() => openMail(b, "confirm")}>
-                      Scrivi la conferma
-                    </button>
-                    {moveButton(b)}
-                    <button className={secondary} disabled={busy === b.id} onClick={() => prepareCancel(b)}>
-                      Annulla appuntamento
-                    </button>
-                  </div>
-                </>,
-              ),
-            )}
+            {upcoming.map(card)}
           </ul>
         )}
       </section>
@@ -748,18 +680,115 @@ export default function Bookings({
         </button>
         {showArchive && (
           <ul className="space-y-3 mt-3">
-            {archive.map((b) =>
-              card(
-                b,
-                <ArchiveActions b={b} busy={busy === b.id} onDelete={() => void act("delete", b)} />,
-              ),
-            )}
+            {archive.map(card)}
           </ul>
         )}
       </section>
     </main>
   );
 
+  // Comandi adatti allo stato della seduta, uguali qui e nella scheda Pazienti.
+  function actionsFor(b: Booking): ReactNode {
+    if (pending.includes(b)) return b.status === "proposed" ? proposedDueActions(b) : pendingActions(b);
+    if (later.includes(b)) return proposedActions(b, false);
+    if (awaiting.includes(b)) return awaitingActions(b);
+    if (upcoming.includes(b)) return upcomingActions(b);
+    return <ArchiveActions b={b} busy={busy === b.id} onDelete={() => void act("delete", b)} />;
+  }
+  function proposedDueActions(b: Booking) {
+    return (
+      <>
+        <p className="text-xs text-clay-800 inline-flex items-center gap-1 mb-3">
+          <Clock className="w-3.5 h-3.5" /> Seduta proposta: confermala, spostala o saltala. Se non la confermi
+          prima dell'inizio si annulla da sola.
+        </p>
+        {proposedActions(b, true)}
+      </>
+    );
+  }
+  function pendingActions(b: Booking) {
+    return (
+      <>
+        <p className="text-xs text-clay-800 inline-flex items-center gap-1 mb-3">
+          <Clock className="w-3.5 h-3.5" /> Da confermare entro {shortWhen(b.confirm_deadline ?? b.starts_at)} (
+          {remaining(b.confirm_deadline ?? b.starts_at)}). Poi si annulla da sola.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {confirmButtons(b)}
+          {moveButton(b)}
+          <button className={secondary} disabled={busy === b.id} onClick={() => prepareDecline(b)}>
+            Rifiuta
+          </button>
+        </div>
+      </>
+    );
+  }
+  function awaitingActions(b: Booking) {
+    return (
+      <>
+        <p className="text-xs text-clay-800 inline-flex items-center gap-1 mb-2">
+          <Clock className="w-3.5 h-3.5" /> Bonifico entro{" "}
+          {b.payment_deadline ? shortWhen(b.payment_deadline) : "—"} (
+          {b.payment_deadline ? remaining(b.payment_deadline) : ""}). Se non arriva in tempo, l'orario torna libero.
+        </p>
+        <p className={"text-xs mb-1 " + (b.link_sent_at ? "text-sage-700" : "text-red-700 font-medium")}>
+          {b.link_sent_at
+            ? `Coordinate inviate il ${shortWhen(b.link_sent_at)}.`
+            : "Coordinate per il bonifico non ancora inviate."}
+        </p>
+        <p className="text-xs text-stone-500 mb-3">
+          Causale da cercare nell'estratto conto: «{reasonFor(b)}».
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button className={primary} disabled={busy === b.id} onClick={() => preparePaid(b)}>
+            Bonifico ricevuto
+          </button>
+          <button className={secondary} disabled={busy === b.id} onClick={() => openMail(b, "transfer")}>
+            {b.link_sent_at ? "Reinvia le coordinate" : "Invia le coordinate per il bonifico"}
+          </button>
+          {moveButton(b)}
+          <button className={secondary} disabled={busy === b.id} onClick={() => prepareConfirm(b)}>
+            Conferma senza bonifico
+          </button>
+          <button className={secondary} disabled={busy === b.id} onClick={() => prepareCancel(b)}>
+            Annulla appuntamento
+          </button>
+        </div>
+        {askSent === b.id &&
+          promptBox("Hai inviato le coordinate per il bonifico?", async () => {
+            setAskSent(null);
+            await act("link_sent", b);
+          })}
+      </>
+    );
+  }
+  function upcomingActions(b: Booking) {
+    return (
+      <>
+        <p className="text-xs text-sage-700 mb-3">
+          {b.status === "paid" ? "Confermato e pagato." : "Confermato."}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            className={primary + " inline-flex items-center gap-1"}
+            onClick={() => {
+              setNotice("");
+              setPlanner({ kind: "schedule", id: b.id });
+            }}
+          >
+            <CalendarPlus className="w-4 h-4" /> Fissa il prossimo appuntamento
+          </button>
+          <button className={secondary} disabled={busy === b.id} onClick={() => openMail(b, "confirm")}>
+            Scrivi la conferma
+          </button>
+          {moveButton(b)}
+          <button className={secondary} disabled={busy === b.id} onClick={() => prepareCancel(b)}>
+            Annulla appuntamento
+          </button>
+        </div>
+      </>
+    );
+  }
   function proposedActions(b: Booking, due: boolean) {
     return (
       <>

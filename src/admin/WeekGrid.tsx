@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { isTentative, type BookingStatus, type CalendarData } from "@/admin/api";
 import { addDays, dayStart, hhmm, pad, rome, sameDay, toMin, TZ, WEEKDAYS, weekdayOf, ymdText, type YMD } from "@/admin/dates";
 import { patientStyle, usePatientColors } from "@/admin/patientColors";
-import { computeSlots, zonedToUtc } from "../../supabase/functions/_shared/slots";
+import { zonedToUtc } from "../../supabase/functions/_shared/slots";
 import { closedHoliday } from "../../supabase/functions/_shared/holidays";
 
-// Griglia oraria di uno o più giorni: fasce libere, impegni del Google Calendar
-// (solo "Occupato", senza titolo), periodi bloccati e appuntamenti con il nome.
+// Griglia oraria di uno o più giorni: impegni del Google Calendar (solo "Occupato",
+// senza titolo), periodi bloccati e appuntamenti con il nome. Il resto è libero e
+// resta vuoto: cliccandolo si sceglie quella mezz'ora.
 // Usata dal calendario iniziale e quando si fissa o si sposta una seduta.
 
 const ROW = 22; // altezza di mezz'ora, in pixel
@@ -70,25 +71,6 @@ export default function WeekGrid({
     include(start, Math.min(24 * 60, start + (Date.parse(b.end) - s) / 60_000));
   }
   const height = ((last - first) / 30) * ROW;
-
-  const free = useMemo(() => {
-    const unavailable = [...data.busy, ...data.blocks, ...data.bookings.filter((b) => b.id !== movingId)].map((x) => ({
-      start: Date.parse(x.start),
-      end: Date.parse(x.end),
-    }));
-    return computeSlots({
-      now: from,
-      timezone: TZ,
-      sessionMinutes: data.settings.session_minutes,
-      bufferMinutes: data.settings.buffer_minutes,
-      minNoticeHours: 0,
-      maxDaysAhead: days.length - 1,
-      hours: data.hours,
-      unavailable,
-      closedHolidays: data.settings.closed_holidays ?? [],
-      patronDay: data.settings.patron_day,
-    }).filter((s) => s > Date.now());
-  }, [data, from, days.length, movingId]);
 
   // Parte di un intervallo che cade in quel giorno, in minuti locali.
   const place = (day: YMD, startMs: number, endMs: number) => {
@@ -175,7 +157,6 @@ export default function WeekGrid({
   return (
     <>
       <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 py-2 text-[11px] text-stone-600 border-b border-stone-100">
-        <Legend className="border border-dashed border-sage-500 bg-sage-50" text="Libero" />
         <Legend className="bg-stone-300" text="Occupato nel tuo calendario" />
         <Legend className="bg-stripes border border-stone-300" text="Bloccato" />
         <Legend className="bg-gradient-to-r from-sky-200 via-orange-200 to-fuchsia-200" text="Appuntamento, un colore per paziente" />
@@ -229,20 +210,10 @@ export default function WeekGrid({
                   {Array.from({ length: (last - first) / 30 }, (_, i) => (
                     <div
                       key={i}
-                      className={"absolute inset-x-0 " + (i % 2 ? "border-t border-stone-50" : "border-t border-stone-100")}
-                      style={{ top: i * ROW }}
+                      className={"absolute inset-x-0 hover:bg-stone-100 " + (i % 2 ? "border-t border-stone-50" : "border-t border-stone-100")}
+                      style={{ top: i * ROW, height: ROW }}
                     />
                   ))}
-                  {data.hours
-                    .filter((h) => h.weekday === wd && !holiday)
-                    .map((h, i) => {
-                      const pos = place(
-                        day,
-                        zonedToUtc(day.y, day.m, day.d, toMin(h.start), TZ),
-                        zonedToUtc(day.y, day.m, day.d, toMin(h.end), TZ),
-                      );
-                      return pos && <div key={`w${i}`} className="absolute inset-x-0 bg-sage-50/60" style={pos} />;
-                    })}
                   {data.busy.map((b, i) => {
                     const pos = place(day, Date.parse(b.start), Date.parse(b.end));
                     return (
@@ -290,28 +261,6 @@ export default function WeekGrid({
                             title={`${b.name} · ${STATUS_TITLE[b.status] ?? ""}`}
                           >
                             {hhmm(rome(Date.parse(b.start)).minutes)} {b.name}
-                          </button>
-                        )
-                      );
-                    })}
-                  {free
-                    .filter((s) => sameDay(rome(s), day))
-                    .map((s) => {
-                      const pos = place(day, s, s + sessionMs);
-                      return (
-                        pos && (
-                          <button
-                            key={`f${s}`}
-                            type="button"
-                            aria-label={`Libero alle ${hhmm(rome(s).minutes)}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (Date.now() - dragEnd.current >= 400) onPick(s);
-                            }}
-                            className="absolute inset-x-0.5 rounded border border-dashed border-sage-500 bg-sage-50 hover:bg-sage-100 text-[10px] text-sage-800 px-1 text-left overflow-hidden"
-                            style={pos}
-                          >
-                            {hhmm(rome(s).minutes)}
                           </button>
                         )
                       );

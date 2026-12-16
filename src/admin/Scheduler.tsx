@@ -13,8 +13,7 @@ import { emailError, personNameError, phoneError } from "@/lib/validation";
 
 // Calendario per fissare (o spostare) le sedute successive.
 //
-// Mostra la settimana con: fasce libere negli orari di lavoro (cliccabili),
-// impegni del Google Calendar (solo "Occupato", senza titolo), periodi bloccati e
+// Mostra il calendario (cliccabile; dove è vuoto l'orario è libero) con: impegni del Google Calendar (solo "Occupato", senza titolo), periodi bloccati e
 // appuntamenti con il nome. L'orario scelto si può trascinare; giorno e ora si possono anche scrivere a mano.
 // Si può scegliere anche un orario già occupato: prima di salvare un popup avvisa
 // e chiede conferma.

@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 
 // Un colore per paziente, uguale in tutta l'area riservata. Nasce dal nome mentre si disegna la
 // pagina: non si salva da nessuna parte. È solo un aiuto, il nome resta scritto.
-// Niente verde: è il colore degli orari liberi e di quello scelto.
+// Niente verde: è il colore dell'orario scelto.
 
 export type PatientColor = { solid: string; soft: string; line: string; text: string };
 

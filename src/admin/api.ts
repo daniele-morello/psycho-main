@@ -691,6 +691,11 @@ export function demoApi(): RequestsApi {
     demoMail(5, 70, { folder: "trash", from: { name: "Pubblicità", address: "promo@example.com" }, subject: "Offerta di esempio", text: "Prova." }),
     demoMail(6, 80, { folder: "trash", from: { name: "Pubblicità", address: "promo@example.com" }, subject: "Altra offerta", text: "Prova." }),
     demoMail(7, 2, { subject: "Nuova richiesta di contatto", seen: false, text: "Nuova richiesta di contatto da Esempio Uno." }),
+    demoMail(9, 3, {
+      subject: "Cambio di orario da confermare", seen: false,
+      text: "Esempio Otto chiede di spostare l'appuntamento online.",
+    }),
+    demoMail(10, 5, { from: { name: "", address: "Esempio.Sette@example.com" }, subject: "Grazie", text: "A presto." }),
     demoMail(8, 1, { from: { name: "Esempio Uno", address: "esempio.uno@example.com" }, subject: "Dimenticavo", text: "Va bene anche il mercoledì." }),
   );
   const isCopy = (m: DemoMail) => m.folder === "inbox" && m.from?.address === studio.address && !m.to.some((a) => a.address === studio.address);

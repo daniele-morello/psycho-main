@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowLeft, BookUser, Loader2, Paperclip, PenLine, RefreshCw, Reply, Search, Send, Trash2, X } from "lucide-react";
+import { ArrowLeft, Bell, BookUser, Loader2, Paperclip, PenLine, RefreshCw, Reply, Search, Send, Trash2, X } from "lucide-react";
 import type { ContactRequest, MailAddress, MailCounts, MailFolder, MailMessage, MailPage, MailSummary, RequestsApi } from "@/admin/api";
 import { hasRemoteImages, safeMailHtml } from "@/admin/mailHtml";
-import { countNotices, fullName, isNotice, STATUS_BADGE, STATUS_LABEL, useRequests } from "@/admin/inbox";
+import { countNotices, fullName, isAlert, isNotice, isOwnCopy, patientNames, STATUS_BADGE, STATUS_LABEL, useRequests } from "@/admin/inbox";
 import { mailErrorOr, sentNotice, SIGNATURE } from "@/admin/messages";
 import { buildPatients, type Patient } from "@/admin/patientList";
 import { ExpiredRequests, RequestDetail } from "@/admin/Requests";
@@ -18,19 +18,14 @@ const FOLDERS: { id: MailFolder; label: string }[] = [
   { id: "junk", label: "Spam" },
   { id: "trash", label: "Cestino" },
 ];
-type View = "all" | "site" | "mail" | "closed";
+type View = "all" | "site" | "mail" | "alerts" | "closed";
 type Item = { date: string; r: ContactRequest; m?: undefined } | { date: string; m: MailSummary; r?: undefined };
-const STUDIO = "info@jerardaceglia.it";
-// Copia di un'email scritta dallo studio, finita tra quelle in arrivo.
-const isOwnCopy = (m: MailSummary) => m.from?.address.toLowerCase() === STUDIO && !m.to.some((a) => a.address.toLowerCase() === STUDIO);
 const MAX_TEXT = 20_000; // uguale a supabase/functions/mailbox
 const MAX_FILES = 5_000_000;
 const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
 
 const dateFmt = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const fullFmt = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", dateStyle: "full", timeStyle: "short" });
-const who = (a: MailAddress | null | undefined) => a?.name || a?.address || "Mittente sconosciuto";
-const full = (a: MailAddress) => (a.name ? `${a.name} <${a.address}>` : a.address);
 const sizeText = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
 // Errore di lettura: non riguarda un invio, quindi mai «non so se è partita».
 const readError = (e: unknown) => {
@@ -64,11 +59,16 @@ export default function Mail({
   // Risposte alle richieste non ancora inviate. Restano solo nella memoria della pagina.
   const [replies, setReplies] = useState<Record<string, string>>({});
   const [mailChange, setMailChange] = useState(0);
+  // Gli indirizzi dei pazienti si mostrano con nome e cognome. Se gli appuntamenti non
+  // si leggono, restano gli indirizzi.
+  const [names, setNames] = useState<Map<string, string>>(() => new Map());
+  const known = useRef(names);
   const notices = useRef({ total: 0, unseen: 0 }); // avvisi automatici, tolti dai conteggi
   const [folder, setFolder] = useState<MailFolder>("inbox");
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<MailPage | null>(null);
+  const [next, setNext] = useState<number | null>(null); // da dove riprende «Mostra altri»
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -81,6 +81,24 @@ export default function Mail({
   const [ask, setAsk] = useState<"one" | "all" | null>(null); // conferma prima di eliminare
   const latest = useRef(0); // scarta le risposte arrivate in ritardo
   const opening = useRef(0);
+
+  useEffect(() => {
+    let alive = true;
+    api.listBookings().then(
+      (rows) => {
+        if (!alive) return;
+        known.current = patientNames(rows);
+        setNames(known.current);
+      },
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api]);
+  const person = (a: MailAddress) => names.get(a.address.trim().toLowerCase()) || a.name;
+  const who = (a: MailAddress | null | undefined) => (a && (person(a) || a.address)) || "Mittente sconosciuto";
+  const full = (a: MailAddress) => (person(a) ? `${person(a)} <${a.address}>` : a.address);
 
   const showCounts = useCallback(
     (c: MailCounts) => {
@@ -99,17 +117,23 @@ export default function Mail({
       setLoading(true);
       setError("");
       try {
-        const [next, found] = await Promise.all([
-          api.mailList(folder, offset, query),
+        // Nelle email può esserci solo l'indirizzo: cercando il nome di un paziente si
+        // cerca anche quello.
+        const q = query.toLowerCase();
+        const addresses = q ? [...known.current].filter(([a, name]) => name.toLowerCase().includes(q) && !a.includes(q)).map(([a]) => a) : [];
+        const [lists, found] = await Promise.all([
+          Promise.all([query, ...addresses.slice(0, 3)].map((term) => api.mailList(folder, offset, term))),
           folder === "inbox" && !offset && !query ? countNotices(api).catch(() => null) : null,
         ]);
         if (found) notices.current = found;
         if (turn !== latest.current) return;
-        showCounts(next.counts);
+        showCounts(lists[0].counts);
+        const more = lists.some((l) => l.messages.length > 0 && offset + l.messages.length < l.total);
+        setNext(more ? offset + Math.max(...lists.map((l) => l.messages.length)) : null);
         setPage((old) => {
-          if (!offset || !old) return next;
-          const known = new Set(old.messages.map((m) => m.uid));
-          return { ...next, messages: [...old.messages, ...next.messages.filter((m) => !known.has(m.uid))] };
+          const all = new Map((offset && old ? old.messages : []).map((m) => [m.uid, m]));
+          for (const m of lists.flatMap((l) => l.messages)) if (!all.has(m.uid)) all.set(m.uid, m);
+          return { ...lists[0], messages: [...all.values()] };
         });
       } catch (e) {
         if (turn === latest.current) setError(readError(e));
@@ -218,25 +242,29 @@ export default function Mail({
   const newOnes = openRequests.filter((r) => r.status === "new").length;
   const q = query.toLowerCase();
   const inInbox = folder === "inbox";
-  const withMail = !inInbox || view === "all" || view === "mail";
+  const withMail = !inInbox || view === "all" || view === "mail" || view === "alerts";
+  const withRequests = inInbox && view !== "mail" && view !== "alerts";
   // Un solo elenco, dal più recente. Se le richieste non si leggono, gli avvisi restano visibili.
   const items: Item[] = [
-    ...(inInbox && view !== "mail" ? (view === "closed" ? closedRequests : openRequests) : [])
+    ...(withRequests ? (view === "closed" ? closedRequests : openRequests) : [])
       .filter((r) => !q || `${fullName(r)} ${r.email} ${r.phone ?? ""}`.toLowerCase().includes(q))
       .map((r) => ({ date: r.created_at, r })),
     ...(withMail ? page?.messages ?? [] : [])
       .filter((m) => !inInbox || !requests.rows || !isNotice(m))
+      .filter((m) => !inInbox || view === "all" || isAlert(m) === (view === "alerts"))
       .map((m) => ({ date: m.date, m })),
   ].sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
   const views: { id: View; label: string }[] = [
     { id: "all", label: "Tutto" },
     { id: "site", label: `Richieste dal sito (${openRequests.length})` },
     { id: "mail", label: "Email" },
+    { id: "alerts", label: "Notifiche" },
     { id: "closed", label: `Richieste chiuse (${closedRequests.length})` },
   ];
+  const alert = !!message && openIn !== "sent" && isAlert(message); // il messaggio aperto è una notifica
   const total = (f: MailFolder) => (counts ? counts[f].total : 0) + (f === "inbox" ? openRequests.length : 0);
   const unseen = (f: MailFolder) => (f === "inbox" ? (counts?.inbox.unseen ?? 0) + newOnes : f === "junk" ? counts?.junk.unseen ?? 0 : 0);
-  const waiting = (withMail && loading && !page) || (inInbox && view !== "mail" && !requests.rows && !requests.error);
+  const waiting = (withMail && loading && !page) || (withRequests && !requests.rows && !requests.error);
 
   return (
     <main className="max-w-6xl mx-auto px-4 py-6 space-y-4">
@@ -395,6 +423,9 @@ export default function Mail({
               {items.map(({ r, m }) => {
                 const active = r ? requestId === r.id : openUid === m.uid && openIn === folder;
                 const fresh = r ? r.status === "new" : !m.seen;
+                // Notifica del sito: in evidenza cosa è successo, non chi scrive.
+                const alert = !!m && folder !== "sent" && isAlert(m);
+                const sent = !!m && (folder === "sent" || isOwnCopy(m));
                 return (
                   <li key={r ? r.id : m.uid}>
                     <button
@@ -414,24 +445,25 @@ export default function Mail({
                       <span className="flex items-baseline justify-between gap-2">
                         <span className={"truncate " + (fresh ? "font-semibold" : "")}>
                           {fresh && <span className="inline-block w-2 h-2 mr-2 rounded-full bg-clay-500 align-middle" />}
-                          {r ? fullName(r) : folder === "sent" ? `A ${m.to.map(who).join(", ")}` : who(m.from)}
+                          {alert && <Bell className="inline-block w-4 h-4 mr-1.5 -mt-0.5 text-stone-500" aria-hidden="true" />}
+                          {r ? fullName(r) : alert ? m.subject || "(senza oggetto)" : sent ? `A ${m.to.map(who).join(", ")}` : who(m.from)}
                         </span>
                         <span className="text-xs text-stone-500 whitespace-nowrap">{dateFmt.format(new Date(r ? r.created_at : m.date))}</span>
                       </span>
                       <span className={"flex items-center gap-1.5 text-sm " + (fresh ? "font-medium" : "text-stone-600")}>
                         {m?.answered && <Reply className="w-3.5 h-3.5 shrink-0 text-sage-700" aria-label="Hai risposto" />}
                         <span className="truncate">
-                          {r ? [r.service, r.consultation_mode].filter(Boolean).join(" · ") || "Richiesta di contatto" : m.subject || "(senza oggetto)"}
+                          {r ? [r.service, r.consultation_mode].filter(Boolean).join(" · ") || "Richiesta di contatto" : alert ? "Avviso automatico del sito" : m.subject || "(senza oggetto)"}
                         </span>
                         {!!m?.files && <Paperclip className="w-3.5 h-3.5 shrink-0 text-stone-500" aria-label="Con allegati" />}
                         {inInbox && (
                           <span
                             className={
                               "ml-auto text-xs font-normal rounded-full px-2 py-0.5 whitespace-nowrap " +
-                              (r ? STATUS_BADGE[r.status] : "bg-stone-100 text-stone-600")
+                              (r ? STATUS_BADGE[r.status] : alert ? "border border-stone-300 text-stone-600" : "bg-stone-100 text-stone-600")
                             }
                           >
-                            {r ? `Dal sito · ${STATUS_LABEL[r.status].toLowerCase()}` : "Email"}
+                            {r ? `Dal sito · ${STATUS_LABEL[r.status].toLowerCase()}` : alert ? "Notifica" : sent ? "Inviata da te" : "Email"}
                           </span>
                         )}
                       </span>
@@ -448,11 +480,11 @@ export default function Mail({
           ) : (
             items.length === 0 &&
             (page || !withMail) && (
-              <p className="text-sm text-stone-500">{query ? "Nessun messaggio trovato." : "Nessun messaggio qui."}</p>
+              <p className="text-sm text-stone-500">{query ? "Nessun messaggio trovato." : withMail && next !== null ? "Nessuno tra i messaggi più recenti: premi «Mostra altri»." : "Nessun messaggio qui."}</p>
             )
           )}
-          {withMail && page && page.messages.length < page.total && (
-            <button onClick={() => void load(page.messages.length)} disabled={loading} className={secondary}>
+          {withMail && page && next !== null && (
+            <button onClick={() => void load(next)} disabled={loading} className={secondary}>
               {loading && <Loader2 className="w-4 h-4 animate-spin" />} Mostra altri
             </button>
           )}
@@ -501,6 +533,11 @@ export default function Mail({
               ) : (
                 <>
                   <h2 className="text-lg font-medium break-words">{message.subject || "(senza oggetto)"}</h2>
+                  {alert ? (
+                    <p className="text-sm text-stone-600 mt-1 flex items-center gap-1.5">
+                      <Bell className="w-4 h-4 shrink-0" aria-hidden="true" /> Notifica automatica del sito: non ti ha scritto nessuno.
+                    </p>
+                  ) : (
                   <p className="text-sm text-stone-600 break-words mt-1">
                     Da {message.from ? full(message.from) : "mittente sconosciuto"}
                     <br />A {message.to.map(full).join(", ") || "—"}
@@ -511,11 +548,14 @@ export default function Mail({
                       </>
                     )}
                   </p>
+                  )}
                   <p className="text-xs text-stone-500 mt-1 first-letter:uppercase">{fullFmt.format(new Date(message.date))}</p>
                   <div className="flex flex-wrap gap-2 my-4">
-                    <button className={secondary} onClick={() => reply(message)}>
-                      <Reply className="w-4 h-4" /> {openIn === "sent" ? "Scrivi ancora" : "Rispondi"}
-                    </button>
+                    {!alert && (
+                      <button className={secondary} onClick={() => reply(message)}>
+                        <Reply className="w-4 h-4" /> {openIn === "sent" ? "Scrivi ancora" : "Rispondi"}
+                      </button>
+                    )}
                     {openIn !== "sent" && (
                       <button
                         className={secondary}
@@ -713,7 +753,7 @@ function Compose({
     e.preventDefault();
     if (!addresses.length || addresses.some((a) => !ADDRESS.test(a))) return setError("Controlla l'indirizzo del destinatario.");
     if (addresses.length > 10) return setError("Al massimo 10 destinatari.");
-    if (!subject.trim()) return setError("Scrivi l'oggetto: compare anche in cima all'email.");
+    if (!subject.trim()) return setError("Scrivi l'oggetto.");
     if (text.trim() === "" || text.trim() === SIGNATURE) return setError("Scrivi il testo del messaggio.");
     if (files.length > 10) return setError("Al massimo 10 allegati.");
     if (files.reduce((n, f) => n + f.size, 0) > MAX_FILES) return setError(mailErrorOr("too_large"));
@@ -757,7 +797,7 @@ function Compose({
         </label>
       )}
       <label className="block">
-        <span className="block text-xs text-stone-600 mb-1">Oggetto (è anche il titolo nel riquadro verde)</span>
+        <span className="block text-xs text-stone-600 mb-1">Oggetto</span>
         <input type="text" maxLength={150} value={subject} disabled={busy} onChange={(e) => setSubject(e.target.value)} className={field} />
       </label>
       <label className="block">

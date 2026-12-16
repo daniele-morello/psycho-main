@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { ContactRequest, MailSummary, RequestsApi, RequestStatus } from "@/admin/api";
+import type { Booking, ContactRequest, MailAddress, MailSummary, RequestsApi, RequestStatus } from "@/admin/api";
 
 // Parti comuni della scheda Messaggi: richieste dal sito e avvisi automatici.
 
@@ -36,6 +36,27 @@ export async function countNotices(api: RequestsApi) {
 export async function unreadMail(api: RequestsApi): Promise<number> {
   const [counts, notices] = await Promise.all([api.mailCounts(), countNotices(api)]);
   return Math.max(0, counts.inbox.unseen - notices.unseen);
+}
+
+export const STUDIO = "info@jerardaceglia.it";
+const same = (a: string | undefined, b: string) => a?.trim().toLowerCase() === b;
+// Copia di un'email scritta dallo studio, finita tra quelle in arrivo.
+export const isOwnCopy = (m: { from: MailAddress | null; to: MailAddress[] }) =>
+  same(m.from?.address, STUDIO) && !m.to.some((a) => same(a.address, STUDIO));
+// Avviso del sito allo studio: parte dalla casella dello studio e arriva a lei stessa,
+// quindi non l'ha scritto nessuno.
+export const isAlert = (m: { from: MailAddress | null; to: MailAddress[] }) => same(m.from?.address, STUDIO) && !isOwnCopy(m);
+
+// Nome e cognome dei pazienti per indirizzo email, presi dagli appuntamenti. Se più
+// persone usano lo stesso indirizzo si vedono tutte.
+export function patientNames(rows: Booking[]): Map<string, string> {
+  const names = new Map<string, Set<string>>();
+  for (const b of [...rows].sort((x, y) => y.starts_at.localeCompare(x.starts_at))) {
+    const address = b.email?.trim().toLowerCase();
+    if (!address || address === STUDIO) continue;
+    names.set(address, (names.get(address) ?? new Set()).add(`${b.name} ${b.surname}`.trim()));
+  }
+  return new Map([...names].map(([address, people]) => [address, [...people].join(" / ")]));
 }
 
 // Richieste arrivate dal modulo del sito.

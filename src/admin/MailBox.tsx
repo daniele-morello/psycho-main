@@ -86,7 +86,7 @@ export default function MailBox({
     setBusy(true);
     const body = await save();
     setBusy(false);
-    if (body !== null) onSent("Testo copiato: ora puoi mandarlo in un altro modo.", false);
+    if (body !== null) onSent("Messaggio copiato: ora incollalo su WhatsApp o in un SMS.", false);
   };
 
   const field =
@@ -103,7 +103,7 @@ export default function MailBox({
       <p>
         <span className="font-medium">Messaggio per {who}</span>
         <span className="block text-xs text-stone-600 break-words">
-          {to ? `A ${to}, da info@jerardaceglia.it.` : "Non ha un'email: copia il testo e mandalo in un altro modo."}
+          {to ? `A ${to}, da info@jerardaceglia.it.` : "Nessuna email in scheda."}
         </span>
       </p>
       {pending && (
@@ -151,7 +151,7 @@ export default function MailBox({
           className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-sage-700 text-white hover:bg-sage-800 disabled:opacity-60"
         >
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : to ? <Send className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-          {pending ? `${pending.submit} e ${to ? "invia" : "copia il testo"}` : to ? "Invia" : "Copia il testo"}
+          {pending ? `${pending.submit} e ${to ? "invia" : "copia il messaggio"}` : to ? "Invia" : "Copia il messaggio"}
         </button>
         {pending && (
           <button
@@ -160,7 +160,7 @@ export default function MailBox({
             onClick={() => void skip()}
             className="px-4 py-2 rounded-full border border-stone-300 bg-white"
           >
-            {pending.submit} senza email
+            {pending.submit} senza {to ? "email" : "messaggio"}
           </button>
         )}
         <button type="button" disabled={busy} onClick={onClose} className="px-4 py-2 rounded-full border border-stone-300 bg-white">
@@ -175,6 +175,11 @@ export default function MailBox({
           </a>
         )}
       </div>
+      {!to && (
+        <p className="text-xs text-stone-600">
+          Questo paziente non ha un'email: incolla il messaggio su WhatsApp o in un SMS. Se non lo mandi tu, non riceve nulla.
+        </p>
+      )}
     </form>
   );
 }

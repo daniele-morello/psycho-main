@@ -2,20 +2,23 @@ import { createContext, useContext } from "react";
 
 // Un colore per paziente, uguale in tutta l'area riservata. Nasce dal nome mentre si disegna la
 // pagina: non si salva da nessuna parte. È solo un aiuto, il nome resta scritto.
-// Niente verde: è il colore dell'orario scelto.
 
 export type PatientColor = { solid: string; soft: string; line: string; text: string; dot: string };
 
-// Otto tinte ben distinte; oltre otto pazienti si ripetono più scure.
-const HUES = [212, 25, 285, 50, 335, 188, 255, 2];
-const shade = (solid: number, dot: number) => (h: number): PatientColor => ({
-  solid: `hsl(${h} 72% ${solid}%)`,
-  soft: `hsl(${h} 70% ${solid + 7}%)`,
-  line: `hsl(${h} 50% 42%)`,
-  text: `hsl(${h} 60% 18%)`,
-  dot: `hsl(${h} 62% ${dot}%)`, // cerchietto accanto al nome
+// Tavolozza «Calendario»: azzurro, rosso, verde, viola, arancio, blu, rosa, grigio.
+// Oltre otto pazienti si ripetono più scuri.
+const BASES = ["#0277bd", "#d50000", "#0b8043", "#8e24aa", "#d8430f", "#3f51b5", "#c2185b", "#616161"];
+// Mescola un colore con il bianco (255) o con il nero (0).
+const mix = (hex: string, amount: number, to: 0 | 255) =>
+  `rgb(${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - amount) + to * amount)).join(" ")})`;
+const shade = (light: number, dark: number) => (hex: string): PatientColor => ({
+  solid: mix(hex, light, 255),
+  soft: mix(hex, light + 0.14, 255),
+  line: mix(hex, dark, 0),
+  text: mix(hex, 0.6, 0),
+  dot: mix(hex, dark, 0), // cerchietto con le iniziali
 });
-const PALETTE = [...HUES.map(shade(86, 60)), ...HUES.map(shade(74, 45)), ...HUES.map(shade(64, 30))];
+const PALETTE = [...BASES.map(shade(0.76, 0)), ...BASES.map(shade(0.64, 0.3)), ...BASES.map(shade(0.52, 0.5))];
 
 const keyOf = (name: string) => name.trim().toLowerCase();
 function hash(s: string): number {
@@ -32,14 +35,14 @@ export function patientColors(names: string[]): (name: string) => PatientColor {
   let used = new Set<number>();
   for (const key of new Set(names.map(keyOf))) {
     if (used.size === PALETTE.length) used = new Set();
-    const tier = Math.floor(used.size / HUES.length) * HUES.length;
-    let i = hash(key) % HUES.length;
-    while (used.has(tier + i)) i = (i + 1) % HUES.length;
+    const tier = Math.floor(used.size / BASES.length) * BASES.length;
+    let i = hash(key) % BASES.length;
+    while (used.has(tier + i)) i = (i + 1) % BASES.length;
     i += tier;
     used.add(i);
     map.set(key, i);
   }
-  return (name) => PALETTE[map.get(keyOf(name)) ?? hash(keyOf(name)) % HUES.length];
+  return (name) => PALETTE[map.get(keyOf(name)) ?? hash(keyOf(name)) % BASES.length];
 }
 
 // Colori calcolati una volta sola, su tutti i pazienti, da chi apre l'area.

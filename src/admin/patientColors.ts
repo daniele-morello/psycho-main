@@ -5,9 +5,10 @@ import { createContext, useContext } from "react";
 
 export type PatientColor = { dot: string; soft: string; text: string };
 
-// Tavolozza «Calendario»: azzurro, rosso, verde, viola, arancio, blu, rosa, grigio.
-// Oltre otto pazienti si ripetono più scuri.
-const BASES = ["#0277bd", "#d50000", "#0b8043", "#8e24aa", "#d8430f", "#3f51b5", "#c2185b", "#616161"];
+// Tavolozza «Ufficio», tenue: blu, rosso, verde, viola, arancio, turchese, rosa, marrone.
+// Il testo bianco ci si legge sopra (contrasto almeno 4,5). Oltre otto pazienti si
+// ripetono più scuri.
+const BASES = ["#4472a8", "#c0504d", "#558245", "#80619e", "#ad632b", "#33818b", "#b0598a", "#7a6a5c"];
 // Mescola un colore con il bianco (255) o con il nero (0).
 const mix = (hex: string, amount: number, to: 0 | 255) =>
   `rgb(${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - amount) + to * amount)).join(" ")})`;
@@ -17,6 +18,15 @@ const shade = (light: number, dark: number) => (hex: string): PatientColor => ({
   text: mix(hex, 0.6, 0),
 });
 const PALETTE = [...BASES.map(shade(0.9, 0)), ...BASES.map(shade(0.82, 0.3)), ...BASES.map(shade(0.74, 0.5))];
+
+// Iniziali della prima e dell'ultima parola del nome.
+export function initialsOf(name: string): string {
+  const words = name.trim().split(/\s+/);
+  return [words[0], ...(words.length > 1 ? [words[words.length - 1]] : [])]
+    .map((w) => [...w][0] ?? "")
+    .join("")
+    .toUpperCase();
+}
 
 const keyOf = (name: string) => name.trim().toLowerCase();
 function hash(s: string): number {

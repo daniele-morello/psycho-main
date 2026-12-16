@@ -3,6 +3,7 @@ import { CalendarPlus, ChevronLeft, ChevronRight, Loader2, RefreshCw } from "luc
 import { isTentative, type CalendarData, type RequestsApi } from "@/admin/api";
 import { addDays, DAY, dayStart, dayTint, hhmm, mondayOf, monthFmt, rome, sameDay, TZ, WEEKDAYS, ymdText, type YMD } from "@/admin/dates";
 import { patientStyle, usePatientColors } from "@/admin/patientColors";
+import PatientDot from "@/admin/PatientDot";
 import WeekGrid from "@/admin/WeekGrid";
 
 // Schermata iniziale: tutti gli appuntamenti per giorno, settimana, 15 giorni, mese o anno.
@@ -317,6 +318,9 @@ function MonthGrid({
                   className="block w-full truncate rounded px-1 py-0.5 text-left text-[11px] hover:brightness-95"
                   style={patientStyle(colorOf(b.name), isTentative(b.status))}
                 >
+                  <span className="hidden sm:inline">
+                    <PatientDot name={b.name} inside={isTentative(b.status) ? "tentative" : "solid"} />
+                  </span>
                   {hhmm(rome(Date.parse(b.start)).minutes)} {b.name}
                 </button>
               ))}

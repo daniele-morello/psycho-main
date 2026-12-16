@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent, type PointerEvent as Reac
 import { isTentative, type BookingStatus, type CalendarData } from "@/admin/api";
 import { addDays, dayStart, dayTint, hhmm, pad, rome, sameDay, toMin, TZ, WEEKDAYS, weekdayOf, ymdText, type YMD } from "@/admin/dates";
 import { patientStyle, usePatientColors } from "@/admin/patientColors";
+import PatientDot from "@/admin/PatientDot";
 import { zonedToUtc } from "../../supabase/functions/_shared/slots";
 import { closedHoliday } from "../../supabase/functions/_shared/holidays";
 
@@ -176,7 +177,7 @@ export default function WeekGrid({
         {data.hours.length > 0 && <Legend className="bg-hatch border border-stone-300" text="Fuori dagli orari di lavoro" />}
         <Legend className="bg-stone-300" text="Occupato nel tuo calendario" />
         <Legend className="bg-stripes border border-stone-300" text="Bloccato" />
-        <Legend className="bg-gradient-to-r from-sky-700 via-red-600 to-purple-700" text="Appuntamento, un colore per paziente" />
+        <Legend className="bg-gradient-to-r from-[#4472a8] via-[#c0504d] to-[#80619e]" text="Appuntamento, un colore per paziente" />
         <Legend className="border border-dashed border-stone-500" text="Chiaro e tratteggiato: da confermare" />
         {selected.length > 0 && <Legend className="bg-sage-700" text="Scelta: tienila premuta per spostarla" />}
       </div>
@@ -284,6 +285,7 @@ export default function WeekGrid({
                             style={{ ...patientStyle(colorOf(b.name), isTentative(b.status)), ...pos, ...lane(b, i, list) }}
                             title={`${b.name} · ${STATUS_TITLE[b.status] ?? ""}`}
                           >
+                            <PatientDot name={b.name} inside={isTentative(b.status) ? "tentative" : "solid"} />
                             {hhmm(rome(Date.parse(b.start)).minutes)} {b.name}
                           </button>
                         )

@@ -199,10 +199,12 @@ export default function Bookings({
         api={api}
         booking={b}
         moving={planner.kind === "move" ? b : undefined}
+        payment={payment}
         suggestFrom={lastSession(b)}
         onClose={() => setPlanner(null)}
-        onDone={async (message) => {
+        onDone={async (message, created) => {
           setPlanner(null);
+          if (created) return afterCreate(message, created);
           setNotice(message);
           await load();
           onChange();
@@ -405,7 +407,7 @@ export default function Bookings({
     if (kind === "transfer" && sent) await act("link_sent", b);
     else if (open.change) await refresh();
     if (kind === "transfer" && !sent) setAskSent(b.id);
-    if (kind === "decline" || kind === "cancel") setNotice(text);
+    if (kind === "decline" || kind === "cancel" || (single && b.id !== single)) setNotice(text);
     else setCardNote({ id: b.id, text });
   };
   const pendingChange = (b: Booking, open: OpenMail): PendingChange | undefined => {
@@ -471,7 +473,7 @@ export default function Bookings({
   const afterCreate = async (message: string, created?: { id: string; mail: boolean }) => {
     setCreating(false);
     setNotice(message);
-    window.scrollTo(0, 0); // l'esito è in cima
+    if (!single) window.scrollTo(0, 0); // l'esito è in cima
     const { list, pay } = await load();
     onChange();
     const b = created && list.find((x) => x.id === created.id);
@@ -579,11 +581,14 @@ export default function Bookings({
 
   if (single) {
     const b = rows.find((x) => x.id === single);
+    // Email non partita della seduta appena fissata da qui: si può riprovare.
+    const next = mail && !detached && mail.id !== single && rows.find((x) => x.id === mail.id);
     return (
       <div className="space-y-3">
         {errorBox}
         {noticeBox}
         {mail && detached && mailBox(detached, mail)}
+        {mail && next && mailBox(next, mail)}
         {b && <div>{cardBody(b)}</div>}
       </div>
     );

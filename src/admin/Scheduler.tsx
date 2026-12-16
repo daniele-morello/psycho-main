@@ -141,6 +141,10 @@ export default function Scheduler({
   const [mode, setMode] = useState<Booking["mode"]>(moving?.mode ?? booking?.mode ?? "in_presenza");
   const [cadence, setCadence] = useState<Cadence>(0);
   const [count, setCount] = useState(6);
+  // Una seduta sola nasce come un nuovo appuntamento: confermata subito o con la
+  // richiesta di bonifico. Solo le serie restano proposte, da confermare una a una.
+  const instant = creating || (!moving && cadence === 0);
+  const contactEmail = (booking?.email ?? patient.email).trim();
   const [seriesData, setSeriesData] = useState<CalendarData | null>(null);
   const [seriesError, setSeriesError] = useState(false);
   const [reload, setReload] = useState(0); // rilegge il calendario dopo un conflitto
@@ -231,9 +235,7 @@ export default function Scheduler({
         phoneError(patient.phone),
         ...(transfer ? transferCheck.errors : []),
       ].filter(Boolean)
-    : askEmail && emailIssue
-      ? [emailIssue]
-      : [];
+    : [...(askEmail && emailIssue ? [emailIssue] : []), ...(instant && transfer ? transferCheck.errors : [])];
   const [showPatientErrors, setShowPatientErrors] = useState(false);
 
   // Orario occupato (o calendario non leggibile): prima il popup, poi si salva.
@@ -253,18 +255,20 @@ export default function Scheduler({
     if (moving && onMove) return onMove(iso[0], allowOverlap);
     setSaving(true);
     setError("");
-    const result: { code?: string; id?: string } = creating
+    const result: { code?: string; id?: string } = instant
       ? await api.createBooking({
-          name: patient.name.trim(),
-          surname: patient.surname.trim(),
-          email: patient.email.trim(),
-          phone: patient.phone.trim(),
+          name: (booking ?? patient).name.trim(),
+          surname: (booking ?? patient).surname.trim(),
+          email: contactEmail,
+          phone: booking ? "" : patient.phone.trim(), // vuoto: il telefono in scheda non cambia
           mode,
           transfer,
           start: iso[0],
           allow_overlap: allowOverlap,
           transfer_details: transfer ? transferCheck.details : undefined,
-          patient_ids: linked
+          patient_ids: booking
+            ? [booking.first_booking_id ?? booking.id]
+            : linked
             ? [mainRoot(linked), ...linked.roots.filter((id) => id !== mainRoot(linked))]
             : undefined,
         })
@@ -291,10 +295,10 @@ export default function Scheduler({
       );
       return;
     }
-    if (creating) {
+    if (instant) {
       onDone(
         "Appuntamento creato.",
-        result.id ? { id: result.id, mail: !!patient.email.trim() } : undefined,
+        result.id ? { id: result.id, mail: !!contactEmail } : undefined,
       );
       return;
     }
@@ -495,29 +499,6 @@ export default function Scheduler({
             </label>
           )}
 
-          {creating && (
-            <div>
-              <p className="text-sm text-stone-600 mb-1">Conferma</p>
-              <div className="flex flex-wrap gap-2">
-                <button className={chip(!transfer)} onClick={() => setTransfer(false)}>
-                  Conferma subito
-                </button>
-                <button className={chip(transfer)} onClick={() => setTransfer(true)}>
-                  Chiedi il bonifico
-                </button>
-              </div>
-              {transfer && (
-                <div className="mt-3">
-                  <TransferFields
-                    value={transferValue}
-                    reason={transferReason(mode, patient.name, patient.surname)}
-                    onChange={setTransferEdit}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
           {!creating && (
           <div>
             <p className="text-sm text-stone-600 mb-1">Ripeti</p>
@@ -551,13 +532,36 @@ export default function Scheduler({
             )}
           </div>
           )}
+
+          {instant && (
+            <div>
+              <p className="text-sm text-stone-600 mb-1">Conferma</p>
+              <div className="flex flex-wrap gap-2">
+                <button className={chip(!transfer)} onClick={() => setTransfer(false)}>
+                  Conferma subito
+                </button>
+                <button className={chip(transfer)} onClick={() => setTransfer(true)}>
+                  Chiedi il bonifico
+                </button>
+              </div>
+              {transfer && (
+                <div className="mt-3">
+                  <TransferFields
+                    value={transferValue}
+                    reason={transferReason(mode, person.name, person.surname)}
+                    onChange={setTransferEdit}
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
 
       {occurrences.length > 0 && (
         <div>
           <p className="text-sm text-stone-600 mb-1">
-            {occurrences.length === 1 ? "Seduta" : "Sedute"} da {creating ? "fissare" : moving ? "spostare" : "proporre"}
+            {occurrences.length === 1 ? "Seduta" : "Sedute"} da {instant ? "fissare" : moving ? "spostare" : "proporre"}
           </p>
           <ul className="space-y-1">
             {occurrences.map((o) => {
@@ -606,13 +610,13 @@ export default function Scheduler({
             Prima di spostarlo ti mostro l'email per avvisare la persona: fino ad allora non cambia nulla.
           </p>
         )
-      ) : creating ? (
+      ) : instant ? (
         <p className="text-xs text-stone-600">
           {transfer
             ? "L'appuntamento va in «In attesa di bonifico»: lo confermi quando arriva il bonifico."
             : "L'appuntamento viene creato già confermato."}{" "}
-          {patient.email.trim()
-            ? `${transfer ? "Le coordinate" : "La conferma"} per email ${transfer ? "partono" : "parte"} subito, a ${patient.email.trim()}.`
+          {contactEmail
+            ? `${transfer ? "Le coordinate" : "La conferma"} per email ${transfer ? "partono" : "parte"} subito, a ${contactEmail}.`
             : "Senza email il paziente non riceve nulla: avvisalo tu."}
         </p>
       ) : (
@@ -644,8 +648,8 @@ export default function Scheduler({
         >
           {saving ? (
             <Loader2 className="w-4 h-4 animate-spin" />
-          ) : creating ? (
-            patient.email.trim() ? (transfer ? "Crea e invia le coordinate" : "Crea e invia la conferma") : "Crea l'appuntamento"
+          ) : instant ? (
+            contactEmail ? (transfer ? "Crea e invia le coordinate" : "Crea e invia la conferma") : "Crea l'appuntamento"
           ) : moving ? (
             onMove ? "Continua" : "Sposta qui"
           ) : chosen.length > 1 ? (

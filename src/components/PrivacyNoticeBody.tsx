@@ -206,7 +206,8 @@ export default function PrivacyNoticeBody() {
           Se scegli comunque di scriverne, quelle informazioni sono destinate solo alla
           professionista, tenuta al segreto professionale, e vengono usate solo per
           risponderti, in base all’articolo 9, paragrafo 2, lettera h, e paragrafo 3,
-          del GDPR. Il testo del messaggio non viene copiato nelle email automatiche.
+          del GDPR. Il testo del messaggio arriva alla professionista anche per email,
+          nella casella dello studio, e non viene mai inviato ad altri.
         </p>
         <p>
           Anche il solo fatto di avere un appuntamento con una psicoterapeuta può
@@ -236,8 +237,9 @@ export default function PrivacyNoticeBody() {
             accetta un numero limitato all’ora.
           </li>
           <li>
-            Le email automatiche contengono solo i dati indispensabili: il testo del tuo
-            messaggio non viene mai inviato per email.
+            Il testo del tuo messaggio arriva per email solo alla casella dello studio,
+            dalla casella stessa; le altre email automatiche contengono solo i dati
+            indispensabili.
           </li>
         </ul>
       </section>
@@ -261,13 +263,13 @@ export default function PrivacyNoticeBody() {
           <li>
             <strong>Resend</strong>: invia le email automatiche. Riceve il tuo indirizzo
             email, nome, cognome, il servizio scelto, la modalità preferita e il
-            telefono, ma non il testo del messaggio. Per l’avviso alla professionista
-            riceve solo nome e cognome.
+            telefono, ma non il testo del messaggio.
           </li>
           <li>
             <strong>Aruba</strong>: gestisce la casella info@jerardaceglia.it, da cui
             partono le risposte e le email sugli appuntamenti e su cui arrivano gli
-            avvisi. L’avviso di nuova richiesta contiene solo nome e cognome; quello di
+            avvisi. La nuova richiesta vi arriva completa: dati di contatto, servizio,
+            modalità e testo del messaggio. L’avviso di
             un appuntamento spostato o annullato contiene nome, data, ora, modalità e,
             se serve un rimborso, importo e modalità del pagamento. Le email sono
             conservate nei suoi data center in Italia.
@@ -322,7 +324,8 @@ export default function PrivacyNoticeBody() {
           </li>
           <li>
             Le email sugli appuntamenti restano nella casella dello studio per lo stesso
-            periodo.
+            periodo. L’email con la nuova richiesta viene cancellata dalla casella insieme
+            alla richiesta.
           </li>
           <li>
             I codici usati per limitare gli invii ripetuti e i cambi di appuntamento
@@ -398,7 +401,7 @@ export default function PrivacyNoticeBody() {
           data dell’ultimo aggiornamento.
         </p>
         <p>
-          Ultimo aggiornamento: 16 dicembre 2026 (versione «2026-12-16d»). Insieme a
+          Ultimo aggiornamento: 24 dicembre 2026 (versione «2026-12-24»). Insieme a
           ogni richiesta viene salvata la versione dell’informativa letta al momento
           dell’invio.
         </p>

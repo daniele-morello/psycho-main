@@ -4,8 +4,9 @@ Promemoria interno, non pubblicato nel sito. L'informativa pubblica
 (`src/components/PrivacyNoticeBody.tsx` e `public/informativa-privacy.html`,
 da tenere uguali) è scritta per il paziente; i dubbi aperti stanno qui.
 
-Versione in vigore nel codice: **2026-12-16c** (modulo «Chiedo informazioni», appuntamenti,
-note organizzative, pagamenti, pulsanti «Modifica» e «Annulla», sedute online).
+Versione in vigore nel codice: **2026-12-24** (modulo «Chiedo informazioni», appuntamenti,
+note organizzative, pagamenti, pulsanti «Modifica» e «Annulla», sedute online, richiesta
+completa via email alla casella dello studio).
 
 ## Dati dello studio
 
@@ -25,6 +26,11 @@ note organizzative, pagamenti, pulsanti «Modifica» e «Annulla», sedute onlin
 - [ ] Dati sulla salute scritti spontaneamente nel messaggio: articolo 9.2.h e
       9.3 (finalità di cura, segreto professionale).
 - [ ] Tempi di conservazione delle richieste: 6 mesi dalla chiusura, massimo 12.
+- [ ] Richiesta completa via email (scelta dello studio, 24/12/2026): dal modulo arriva a
+      info@ anche il testo del messaggio, che può contenere dati sulla salute. Passa da
+      Supabase ad Aruba, non da Resend. Va cancellata dalla casella insieme alla
+      richiesta (a mano) e la legge chiunque acceda alla casella: servono verifica in
+      due passaggi su Aruba e conferma del consulente.
 
 ## Fornitori
 

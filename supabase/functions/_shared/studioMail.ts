@@ -149,6 +149,8 @@ export async function sendStudioMail(mail: {
   text: string;
   button?: StudioButton;
   footer?: MailFooter;
+  // Indirizzo a cui va «Rispondi», per esempio quello del paziente.
+  replyTo?: { name: string; address: string };
 }): Promise<string | null> {
   const password = Deno.env.get("ARUBA_SMTP_PASSWORD");
   if (!password) return "mail_not_configured";
@@ -158,6 +160,7 @@ export async function sendStudioMail(mail: {
     await transport.sendMail({
       from: FROM,
       to: { name: "", address: mail.to },
+      replyTo: mail.replyTo,
       subject: mail.subject,
       text: (mail.button ? `${mail.text}\n\n${mail.button.label}: ${mail.button.url}` : mail.text) + footerText(mail.footer),
       html: studioHtml(mail.heading, mail.text, mail.button, mail.footer),

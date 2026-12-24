@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
+import { sendStudioMail } from "../_shared/studioMail.ts";
 
 // TURNSTILE È DISATTIVATO finché TURNSTILE_SECRET_KEY non è impostato nei secret
 // della funzione. In quello stato il token non è richiesto. Per attivarlo servono
@@ -26,14 +27,15 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 // precedenti, così il sito già pubblicato continua a funzionare finché non arriva
 // il push. Con la richiesta si salva la versione che la persona ha visto davvero.
 // Togliere le precedenti circa un giorno dopo che il nuovo sito è online.
-const PRIVACY_VERSION = "2026-12-16d";
-const ACCEPTED_PRIVACY_VERSIONS = [PRIVACY_VERSION, "2026-12-16c", "2026-12-16b", "2026-12-16", "2026-12-15c", "2026-12-15b", "2026-12-15", "2026-12-14"];
+const PRIVACY_VERSION = "2026-12-24";
+const ACCEPTED_PRIVACY_VERSIONS = [PRIVACY_VERSION, "2026-12-16d", "2026-12-16c", "2026-12-16b", "2026-12-16", "2026-12-15c", "2026-12-15b", "2026-12-15", "2026-12-14"];
 const IDEMPOTENCY_CONSTRAINT = "contact_requests_idempotency_key_key";
 const RATE_LIMIT_PER_HOUR = 5;
 const MAX_BODY_BYTES = 20_000;
 // Casella dello studio: indicata ai pazienti, usata come indirizzo di risposta e
-// destinataria degli avvisi di nuova richiesta. Perché gli avvisi arrivino,
-// RESEND_FROM deve essere un indirizzo del dominio verificato su Resend.
+// destinataria delle nuove richieste (via Aruba, serve ARUBA_SMTP_PASSWORD).
+// Per il riepilogo al paziente RESEND_FROM deve essere un indirizzo del dominio
+// verificato su Resend.
 const THERAPIST_EMAIL = "info@jerardaceglia.it";
 const SERVICES = [
   "Psicoterapia individuale",
@@ -340,10 +342,8 @@ Deno.serve(async (request: Request) => {
 
   const resendKey = Deno.env.get("RESEND_API_KEY");
   const from = Deno.env.get("RESEND_FROM")?.trim() ?? "";
-  if (!resendKey || !from) {
-    console.error(JSON.stringify({ event: "email_not_configured" }));
-    return received(request);
-  }
+  const resendReady = Boolean(resendKey && from);
+  if (!resendReady) console.error(JSON.stringify({ event: "email_not_configured" }));
 
   const safeName = escapeHtml(`${data.name} ${data.surname}`);
   const summaryRows = [
@@ -380,22 +380,49 @@ Deno.serve(async (request: Request) => {
     </div>
   </div>
 </body></html>`;
-  await sendEmail(
-    "confirmation",
-    data.email,
-    "Riepilogo della tua richiesta — Dr.ssa Jerarda Damaris Ceglia",
-    confirmationHtml,
-    resendKey,
-    from,
-  );
-  await sendEmail(
-    "therapist",
-    THERAPIST_EMAIL,
-    "Nuova richiesta di contatto",
-    `<p>Nuova richiesta di contatto da ${safeName}.</p><p>Per riservatezza il messaggio non è incluso in questa email. Per leggerlo e rispondere, entra nell'<a href="https://jerardaceglia.it/admin.html">area riservata</a>.</p>`,
-    resendKey,
-    from,
-  );
+  if (resendReady) {
+    await sendEmail(
+      "confirmation",
+      data.email,
+      "Riepilogo della tua richiesta — Dr.ssa Jerarda Damaris Ceglia",
+      confirmationHtml,
+      resendKey!,
+      from,
+    );
+  }
+  // Alla professionista arriva la richiesta completa, messaggio compreso, dalla
+  // casella Aruba a sé stessa: il testo va da Supabase ad Aruba e non passa da
+  // Resend. «Rispondi» scrive al paziente. Non viene scritto nei log.
+  const fullName = `${data.name} ${data.surname}`;
+  const studioFailure = await sendStudioMail({
+    to: THERAPIST_EMAIL,
+    subject: `Nuova richiesta di contatto da ${fullName}`,
+    heading: "Nuova richiesta di contatto",
+    text: [
+      [
+        `Nome: ${fullName}`,
+        `Email: ${data.email}`,
+        `Telefono: ${data.phone || "—"}`,
+        `Servizio: ${data.service}`,
+        `Modalità: ${data.consultationMode}`,
+        ...(data.preferredTime ? [`Orario preferito: ${data.preferredTime}`] : []),
+      ].join("\n"),
+      data.message ? `Messaggio:\n${data.message}` : "Nessun messaggio.",
+      "Per rispondere premi «Rispondi»: l'email va direttamente alla persona. La richiesta resta anche nell'area riservata: jerardaceglia.it/admin.html",
+    ].join("\n\n"),
+    replyTo: { name: fullName, address: data.email },
+  });
+  if (studioFailure && resendReady) {
+    // Se la casella non risponde, arriva almeno l'avviso con solo nome e cognome.
+    await sendEmail(
+      "therapist",
+      THERAPIST_EMAIL,
+      "Nuova richiesta di contatto",
+      `<p>Nuova richiesta di contatto da ${safeName}.</p><p>L'email completa non è partita. Per leggere la richiesta e rispondere, entra nell'<a href="https://jerardaceglia.it/admin.html">area riservata</a>.</p>`,
+      resendKey!,
+      from,
+    );
+  }
 
   return received(request);
 });

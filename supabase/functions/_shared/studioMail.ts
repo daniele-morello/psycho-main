@@ -151,6 +151,9 @@ export async function sendStudioMail(mail: {
   footer?: MailFooter;
   // Indirizzo a cui va «Rispondi», per esempio quello del paziente.
   replyTo?: { name: string; address: string };
+  // Nome mostrato come mittente al posto di quello dello studio. L'indirizzo resta
+  // info@: con quello di un altro l'email sarebbe falsificata e finirebbe nello spam.
+  fromName?: string;
 }): Promise<string | null> {
   const password = Deno.env.get("ARUBA_SMTP_PASSWORD");
   if (!password) return "mail_not_configured";
@@ -158,7 +161,7 @@ export async function sendStudioMail(mail: {
   const transport = smtp(password);
   try {
     await transport.sendMail({
-      from: FROM,
+      from: mail.fromName ? { name: mail.fromName, address: THERAPIST_EMAIL } : FROM,
       to: { name: "", address: mail.to },
       replyTo: mail.replyTo,
       subject: mail.subject,

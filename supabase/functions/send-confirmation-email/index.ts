@@ -411,6 +411,7 @@ Deno.serve(async (request: Request) => {
       "Per rispondere premi «Rispondi»: l'email va direttamente alla persona. La richiesta resta anche nell'area riservata: jerardaceglia.it/admin.html",
     ].join("\n\n"),
     replyTo: { name: fullName, address: data.email },
+    fromName: `${fullName} (${data.email})`,
   });
   if (studioFailure && resendReady) {
     // Se la casella non risponde, arriva almeno l'avviso con solo nome e cognome.

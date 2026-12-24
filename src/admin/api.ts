@@ -690,7 +690,7 @@ export function demoApi(): RequestsApi {
     demoMail(4, 60, { to: [{ name: "", address: "esempio.sette@example.com" }], subject: "Conferma della seduta", text: "Copia di un'email inviata." }),
     demoMail(5, 70, { folder: "trash", from: { name: "Pubblicità", address: "promo@example.com" }, subject: "Offerta di esempio", text: "Prova." }),
     demoMail(6, 80, { folder: "trash", from: { name: "Pubblicità", address: "promo@example.com" }, subject: "Altra offerta", text: "Prova." }),
-    demoMail(7, 2, { subject: "Nuova richiesta di contatto", seen: false, text: "Nuova richiesta di contatto da Esempio Uno." }),
+    demoMail(7, 2, { subject: "Nuova richiesta di contatto da Esempio Uno", seen: false, text: "Nuova richiesta di contatto da Esempio Uno." }),
     demoMail(9, 3, {
       subject: "Cambio di orario da confermare", seen: false,
       text: "Esempio Otto chiede di spostare l'appuntamento online.",

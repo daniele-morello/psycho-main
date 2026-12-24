@@ -11,12 +11,14 @@ export const STATUS_BADGE: Record<RequestStatus, string> = {
 };
 export const fullName = (r: ContactRequest) => [r.name, r.surname].filter(Boolean).join(" ");
 
-// A ogni richiesta dal sito parte anche un avviso verso la casella dello studio
-// (send-confirmation-email). Qui si vede già la richiesta: l'avviso non si mostra,
-// ma resta nella casella.
+// A ogni richiesta dal sito parte anche un'email verso la casella dello studio
+// (send-confirmation-email), con oggetto «Nuova richiesta di contatto da Nome Cognome»;
+// fino al 24/12/2026, o se Aruba non risponde, senza il nome. Qui
+// si vede già la richiesta: l'email non si mostra, ma resta nella casella.
 const NOTICE_SUBJECT = "Nuova richiesta di contatto";
 export const isNotice = (m: MailSummary) =>
-  m.subject.trim() === NOTICE_SUBJECT && /[@.](jerardaceglia\.it|resend\.dev)$/i.test(m.from?.address ?? "");
+  (m.subject.trim() === NOTICE_SUBJECT || m.subject.startsWith(`${NOTICE_SUBJECT} da `)) &&
+  /[@.](jerardaceglia\.it|resend\.dev)$/i.test(m.from?.address ?? "");
 
 // Quanti avvisi ci sono in arrivo, per toglierli dai numeretti.
 export async function countNotices(api: RequestsApi) {

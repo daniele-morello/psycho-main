@@ -41,7 +41,8 @@ const buttonHtml = (b: StudioButton) =>
 
 const footerText = (f?: MailFooter) => (f ? `\n\n${f.text}\n${f.buttons.map((b) => `${b.label}: ${b.url}`).join("\n")}` : "");
 
-export function studioHtml(heading: string, text: string, button?: StudioButton, footer?: MailFooter): string {
+// `toStudio`: email per la professionista, senza l'invito finale a scrivere allo studio.
+export function studioHtml(heading: string, text: string, button?: StudioButton, footer?: MailFooter, toStudio = false): string {
   const link = button ? `<p style="text-align:center;margin:24px 0;">${buttonHtml(button)}</p>` : "";
   const extra = footer
     ? `<div style="border-top:1px solid #e6d4c3;margin-top:24px;padding-top:24px;text-align:center;">
@@ -49,6 +50,12 @@ export function studioHtml(heading: string, text: string, button?: StudioButton,
         <p style="margin:0;">${footer.buttons.map(buttonHtml).join(" ")}</p>
       </div>`
     : "";
+  const closing = toStudio
+    ? ""
+    : `
+    <div style="padding:20px 32px;background:#faf6f1;text-align:center;">
+      <p style="color:#a89684;font-size:12px;margin:0;">Per qualsiasi domanda puoi rispondere a questa email o scrivere a ${THERAPIST_EMAIL}</p>
+    </div>`;
   return `<!DOCTYPE html>
 <html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
 <body style="margin:0;padding:0;background:#f5f1ec;font-family:Georgia,'Times New Roman',serif;">
@@ -61,10 +68,7 @@ export function studioHtml(heading: string, text: string, button?: StudioButton,
       ${paragraphs(text)}
       ${link}
       ${extra}
-    </div>
-    <div style="padding:20px 32px;background:#faf6f1;text-align:center;">
-      <p style="color:#a89684;font-size:12px;margin:0;">Per qualsiasi domanda puoi rispondere a questa email o scrivere a ${THERAPIST_EMAIL}</p>
-    </div>
+    </div>${closing}
   </div>
 </body></html>`;
 }
@@ -166,7 +170,7 @@ export async function sendStudioMail(mail: {
       replyTo: mail.replyTo,
       subject: mail.subject,
       text: (mail.button ? `${mail.text}\n\n${mail.button.label}: ${mail.button.url}` : mail.text) + footerText(mail.footer),
-      html: studioHtml(mail.heading, mail.text, mail.button, mail.footer),
+      html: studioHtml(mail.heading, mail.text, mail.button, mail.footer, mail.to === THERAPIST_EMAIL),
     });
     return null;
   } catch (e) {

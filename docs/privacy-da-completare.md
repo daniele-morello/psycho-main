@@ -13,7 +13,7 @@ completa via email alla casella dello studio).
 - [x] Sede: sul sito si indica solo la località «Tufara Valle (BN)», per scelta
       (15/12/2026).
 - [x] Telefono: inserito quello vero in contatti e fondo pagina (15/12/2026).
-- [x] Ordine: Ordine degli Psicologi della Campania n. 9501-A (14/12/2026).
+- [x] Albo: «Iscritta all'Albo degli Psicoterapeuti della Campania n. 9501-A» (14/12/2026, testo cambiato il 24/12/2026).
 - [x] Partita IVA: inserita in fondo alla pagina (15/12/2026).
 - [ ] PEC, se c'è e se si vuole indicarla.
 - [x] Ritratto in «Chi sono»: sostituito il 3/12/2026 con la foto della
